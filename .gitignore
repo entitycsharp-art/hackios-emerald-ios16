@@ -1,0 +1,17 @@
+images/
+backup/
+logs/
+out/
+fw-emerald/
+*.apfs
+*.img
+*.fd
+*.efi
+*.bin
+*.ipsw
+*.raw
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

@@ -1,0 +1,3025 @@
+diff --git a/devices/emerald/device.conf b/devices/emerald/device.conf
+index e25a2ba..8f92fbf 100644
+--- a/devices/emerald/device.conf
++++ b/devices/emerald/device.conf
+@@ -34,7 +34,7 @@ LINK=none
+ #  PMIC -- and CONNSYS fails whole boots at a time; a few boots without it say whether the two are related.
+ #  MALI=8 build.sh puts it back.)
+ # EXTRA_ARGS="a=1 b=2" build.sh: boot-args beside these (glcopy=1, mali_walk=2, gl=0 ...)
+-BOOTARGS="cpus=7 bootcpu=7 touchscreen=2 fbscale=2 fb_filter=0 mtk_cpufreq=1 mtk_cpu_max=1 connsys=11 connsys_coclock=1${MALI:+ mali=$MALI}${EXTRA_ARGS:+ $EXTRA_ARGS}"
++BOOTARGS="cpus=7 bootcpu=7 touchscreen=2 fbscale=2 fb_filter=0 mtk_cpufreq=1 mtk_cpu_max=1 connsys=11 connsys_coclock=1 connsys_bt=1 mali=${MALI:-9} mtkbatt=1${EXTRA_ARGS:+ $EXTRA_ARGS}"
+ DEFAULT_SECS=600                 # time for the kernel (and iOS, with images on the microSD) before it returns
+ USERLAND_VARS=""
+ FIRMWARE=""
+diff --git a/userland/build.sh b/userland/build.sh
+index 083722c..dc49dab 100755
+--- a/userland/build.sh
++++ b/userland/build.sh
+@@ -1,5 +1,6 @@
+ #!/bin/bash
+ # Build the user-space side of the bring-up.
++umask 0022
+ #
+ #   hello            one raw-syscall program; as a RAM disk on its own it boots through mockfs
+ #   root.apfs        the small image: our init and test programs, etc/rc, and the launchd jobs
+@@ -127,7 +128,7 @@ IOS_JOBS=${JOBS-"
+ # gives bluetoothd the kernel control com.apple.uart.sk.bluetooth and the Skywalk pipe behind it). BlueTool would run a
+ # Broadcom boot script that has no chip to talk to here; src/inject_bt.c, inside it, answers bluetoothd's scripts as
+ # done instead (INJECT, below). Named jobs pass mkjobs.py's DENY, which keeps them out otherwise.
+-[ -n "$BT" ] && IOS_JOBS="$IOS_JOBS com.apple.bluetoothd com.apple.BlueTool"
++[ -n "$BT" ] && IOS_JOBS="$IOS_JOBS com.apple.bluetoothd com.apple.BlueTool com.apple.mobile.keybagd"
+ # The programs (file names) started with a library of ours inside them: "LIBRARY NAME..." per line
+ # (src/inject.c is libhakios.dylib, src/inject_sb.c is libhakios.sb.dylib, src/inject_media.c is
+ # libhakios.media.dylib).
+@@ -153,7 +154,8 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
+ /redwood/lib/libhakios.fairplay.dylib fairplayd.H2"
+ # BT=1: and a library of ours inside BlueTool (src/inject_bt.c), which answers bluetoothd's scripts as done
+ [ -n "$BT" ] && INJECT="$INJECT
+-/redwood/lib/libhakios.bt.dylib BlueTool"
++/redwood/lib/libhakios.bt.dylib BlueTool
++/redwood/lib/libhakios.dylib bluetoothd"
+ mkdir -p obj
+ 
+ if [ -z "$PREBUILT" ] && ! command -v ld64 >/dev/null; then PREBUILT=1; fi
+@@ -245,6 +247,9 @@ if [ -d $IOS/rootfs/usr/lib ]; then
+ 		$DYN -framework CoreFoundation -framework Security -o obj/wifipw_test src/wifipw_test.c &&
+ 			{ ${LDID:-ldid} -Ssrc/wifipw_test.entitlements obj/wifipw_test 2>/dev/null ||
+ 			  echo "build.sh: no ldid: wifipw_test is unsigned, and the keychain will refuse it (-34018)"; }
++		$DYN -framework CoreFoundation -framework IOKit -o obj/aks_restore src/aks_restore.c &&
++			{ ${LDID:-/home/builder/theos/toolchain/linux/iphone/bin/ldid} -Ssrc/aks_restore.entitlements obj/aks_restore 2>/dev/null ||
++			  echo "build.sh: no ldid: aks_restore is unsigned"; }
+ 		# our library for inside stock iOS programs (the jobs in INJECT are started with it)
+ 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.dylib -framework CoreFoundation -framework IOKit -lobjc \
+ 			-o obj/libhakios.dylib src/inject.c
+@@ -304,6 +309,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
+ 		fi
+ 	fi
+ 	cp obj/hello_dyn obj/svc_test obj/surf_test obj/rwtouch obj/mg_test root/bin/
++	[ -f obj/aks_restore ] && cp obj/aks_restore root/bin/
+ 	[ -f obj/mali_test ] && cp obj/mali_test root/bin/      # (a prebuilt/ from before this program has none)
+ 	[ -f obj/cpu_test ] && cp obj/cpu_test root/bin/        # (a prebuilt/ from before this program has none)
+ 	[ -f obj/cow_test ] && cp obj/cow_test root/bin/
+@@ -442,7 +448,7 @@ if [ -z "$SHARE" ] && [ -f ../fw-wifi/network ]; then mkdir -p root/fw; install
+ # ... and emerald's Wi-Fi/Bluetooth firmware (MediaTek CONNSYS, bsd/dev/hakios.connsys.c, connsys=4): the MCU's, Bluetooth's
+ # and Wi-Fi's RAM code for an MT6631 A-die ("1d"), from the phone's /vendor/firmware -- devices/emerald/pull-firmware.sh
+ # puts it in ../fw-emerald/vendor-firmware (1.8 MB with the Wi-Fi RAM code, connsys=8; the vendor's, never in the repository)
+-for f in soc2_2_ram_mcu_1d_1_hdr.bin soc2_2_ram_bt_1d_1_hdr.bin soc2_2_ram_wifi_1d_1_hdr.bin WIFI_RAM_CODE_soc2_2_1d_1.bin; do
++for f in soc2_2_ram_mcu_1d_1_hdr.bin soc2_2_ram_bt_1d_1_hdr.bin soc2_2_ram_wifi_1d_1_hdr.bin WIFI_RAM_CODE_soc2_2_1d_1.bin soc2_2_ram_mcu_1e_1_hdr.bin soc2_2_ram_bt_1e_1_hdr.bin soc2_2_ram_wifi_1e_1_hdr.bin WIFI_RAM_CODE_soc2_2_1e_1.bin; do
+ 	[ -f ../fw-emerald/vendor-firmware/$f ] || continue
+ 	mkdir -p root/fw
+ 	install -m 0644 ../fw-emerald/vendor-firmware/$f root/fw/
+diff --git a/userland/rc.launchd b/userland/rc.launchd
+index 1a04d07..8b61556 100644
+--- a/userland/rc.launchd
++++ b/userland/rc.launchd
+@@ -1,2 +1,3 @@
+-# Experiment: hand process 1 over to the real iOS launchd.
++/redwood/bin/aks_restore
++/usr/libexec/keybagd --init
+ exec /sbin/launchd.ios
+diff --git a/userland/src/aks_restore.c b/userland/src/aks_restore.c
+new file mode 100644
+index 0000000..ccdd9c2
+--- /dev/null
++++ b/userland/src/aks_restore.c
+@@ -0,0 +1,76 @@
++#include <CoreFoundation/CoreFoundation.h>
++#include <IOKit/IOKitLib.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#define DIR     "/private/var/keybags"
++#define BAG     DIR "/systembag.kb"
++
++int
++main(void)
++{
++	struct stat st;
++	io_service_t service;
++	io_connect_t connection = 0;
++	uint64_t create[6] = { 0, (uint64_t)-1, 0, 0, 0, 0 };
++	uint64_t handle = 0;
++	uint32_t count = 1;
++	static uint8_t bytes[0x8000];
++	size_t length = sizeof(bytes);
++	kern_return_t ret;
++	CFDataRef bag, plist;
++	CFDictionaryRef dict;
++	const void *key, *value;
++	char temporary[] = BAG ".writing";
++	int fd, ok;
++
++	if (stat(BAG, &st) == 0) {
++		printf("aks_restore: %s is there (%lld bytes)\n", BAG, (long long)st.st_size);
++		return 0;
++	}
++	service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleKeyStore"));
++	if (service == 0 || IOServiceOpen(service, mach_task_self(), 0, &connection) != KERN_SUCCESS) {
++		printf("aks_restore: no AppleKeyStore\n");
++		return 1;
++	}
++	ret = IOConnectCallMethod(connection, 0x02, create, 6, NULL, 0, &handle, &count, NULL, NULL);
++	if (ret != KERN_SUCCESS) {
++		printf("aks_restore: bag create failed: 0x%x\n", ret);
++		return 1;
++	}
++	ret = IOConnectCallMethod(connection, 0x03, &handle, 1, NULL, 0, NULL, NULL, bytes, &length);
++	IOConnectCallMethod(connection, 0x04, &handle, 1, NULL, 0, NULL, NULL, NULL, NULL);
++	if (ret != KERN_SUCCESS) {
++		printf("aks_restore: bag save failed: 0x%x\n", ret);
++		return 1;
++	}
++
++	bag = CFDataCreate(NULL, bytes, (CFIndex)length);
++	key = CFSTR("KeyBagKeys");
++	value = bag;
++	dict = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++	plist = CFPropertyListCreateData(NULL, dict, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
++	if (plist == NULL) {
++		printf("aks_restore: no property list\n");
++		return 1;
++	}
++	mkdir(DIR, 0755);
++	fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0600);
++	ok = fd >= 0 && write(fd, CFDataGetBytePtr(plist), (size_t)CFDataGetLength(plist)) == CFDataGetLength(plist) &&
++	    fsync(fd) == 0;
++	if (fd >= 0) {
++		close(fd);
++	}
++	if (!ok || rename(temporary, BAG) != 0) {
++		printf("aks_restore: %s not written: %s\n", BAG, strerror(errno));
++		unlink(temporary);
++		return 1;
++	}
++	printf("aks_restore: system bag made (handle %llu, %zu bytes), %s written (%ld bytes)\n",
++	    handle, length, BAG, (long)CFDataGetLength(plist));
++	return 0;
++}
+diff --git a/userland/src/aks_restore.entitlements b/userland/src/aks_restore.entitlements
+new file mode 100644
+index 0000000..1021bdb
+--- /dev/null
++++ b/userland/src/aks_restore.entitlements
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>com.apple.keystore.device</key>
++	<true/>
++</dict>
++</plist>
+diff --git a/userland/src/inject.c b/userland/src/inject.c
+index 322ba83..f88655a 100644
+--- a/userland/src/inject.c
++++ b/userland/src/inject.c
+@@ -45,6 +45,9 @@
+ #include <signal.h>
+ #include <sys/ucontext.h>
+ #include <unistd.h>
++#include <mach-o/dyld.h>
++#include <libkern/OSCacheControl.h>
++#include <execinfo.h>
+ 
+ #include "hakios.gl.h"
+ #include "hakios.input.h"
+@@ -1081,6 +1084,249 @@ opengl_es(void)
+ 	gl_function_refused = (void (*)(unsigned))dlsym(library, "hakios_gl_function_refused");
+ }
+ 
++
++static bool in_bluetoothd;
++__attribute__((visibility("hidden"), used)) volatile int bluetoothd_stalled;
++__attribute__((visibility("hidden"), used)) uintptr_t bluetoothd_exit_site1, bluetoothd_exit_site2;
++__attribute__((visibility("hidden"), used)) uintptr_t bt_hook_cont;
++static uintptr_t bt_base;
++
++__attribute__((visibility("hidden"), used, noinline)) void
++raw_exit_watched(int status)
++{
++	if (in_bluetoothd) {
++		void *frames[16];
++		int count = backtrace(frames, 16);
++		char text[16 * 40];
++		size_t used = 0;
++
++		text[0] = 0;
++		for (int i = 0; i < count && used + 40 < sizeof(text); i++) {
++			Dl_info info;
++
++			if (dladdr(frames[i], &info) != 0 && info.dli_fname != NULL) {
++				const char *base = strrchr(info.dli_fname, '/');
++
++				used += (size_t)snprintf(text + used, sizeof(text) - used, " %s+%lx",
++				    base != NULL ? base + 1 : info.dli_fname,
++				    (unsigned long)((uintptr_t)frames[i] - (uintptr_t)info.dli_fbase));
++			} else {
++				used += (size_t)snprintf(text + used, sizeof(text) - used, " ?%lx", (unsigned long)frames[i]);
++			}
++		}
++		say("hakios: bluetoothd[%d] _exit(%d), frames:%s\n", getpid(), status, text);
++	}
++	_exit(status);
++}
++
++__attribute__((visibility("hidden"), used, noinline)) void
++bluetoothd_unwinds(int site)
++{
++	say("hakios: bluetoothd[%d] restart %d: _exit unwound\n", getpid(), site);
++}
++
++__attribute__((naked, used)) static void
++raw_exit_entry(int status)
++{
++	__asm__ volatile (
++		"adrp x16, _bluetoothd_stalled@PAGE\n"
++		"ldr w17, [x16, _bluetoothd_stalled@PAGEOFF]\n"
++		"cbz w17, 1f\n"
++		"adrp x16, _bluetoothd_exit_site1@PAGE\n"
++		"ldr x16, [x16, _bluetoothd_exit_site1@PAGEOFF]\n"
++		"cmp x30, x16\n"
++		"b.ne 2f\n"
++		"stp x0, x30, [sp, #-0x10]!\n"
++		"mov w0, #1\n"
++		"bl _bluetoothd_unwinds\n"
++		"ldp x0, x30, [sp], #0x10\n"
++		"ldp x29, x30, [sp, #0x10]\n"
++		"ldp x20, x19, [sp], #0x20\n"
++		"ldrsb w8, [x19, #0x17]\n"
++		"ret\n"
++		"2:\n"
++		"adrp x16, _bluetoothd_exit_site2@PAGE\n"
++		"ldr x16, [x16, _bluetoothd_exit_site2@PAGEOFF]\n"
++		"cmp x30, x16\n"
++		"b.ne 1f\n"
++		"adrp x16, _bluetoothd_stalled@PAGE\n"
++		"str wzr, [x16, _bluetoothd_stalled@PAGEOFF]\n"
++		"stp x0, x30, [sp, #-0x10]!\n"
++		"mov w0, #2\n"
++		"bl _bluetoothd_unwinds\n"
++		"ldp x0, x30, [sp], #0x10\n"
++		"ldp x29, x30, [sp], #0x10\n"
++		"ret\n"
++		"1:\n"
++		"b _raw_exit_watched\n"
++	);
++}
++
++__attribute__((used)) static const struct {
++	const void *replacement;
++	const void *replacee;
++} raw_exit_interpose[] __attribute__((section("__DATA,__interpose"))) = {
++	{ (const void *)raw_exit_entry, (const void *)_exit },
++};
++
++__attribute__((visibility("hidden"), used, noinline)) uint64_t
++bt_entry_fix(uint64_t type, uint8_t *config)
++{
++	if (type == 1 && (uintptr_t)config > 0x100000000UL && *(const uint64_t *)(config + 0x08) == *(const uint64_t *)(config + 0x10)) {
++		config[1] = 1;
++		return 0x20;
++	}
++	return type;
++}
++
++extern const uint32_t bt_disp23[];
++__attribute__((naked, used)) static void
++bt_hook_stub23(void)
++{
++	__asm__ volatile (
++		"sub sp, sp, #0xa0\n"
++		"stp x0, x1, [sp]\n" "stp x2, x3, [sp, #16]\n" "stp x4, x5, [sp, #32]\n" "stp x6, x7, [sp, #48]\n" "stp x8, x9, [sp, #64]\n"
++		"stp x29, x30, [sp, #80]\n" "stp q0, q1, [sp, #96]\n" "stp q2, q3, [sp, #128]\n"
++		"ldr x0, [sp, #24]\n" "ldr x1, [sp, #8]\n"
++		"bl _bt_entry_fix\n"
++		"str x0, [sp, #24]\n"
++		"ldp x0, x1, [sp]\n" "ldp x2, x3, [sp, #16]\n" "ldp x4, x5, [sp, #32]\n" "ldp x6, x7, [sp, #48]\n" "ldp x8, x9, [sp, #64]\n"
++		"ldp x29, x30, [sp, #80]\n" "ldp q0, q1, [sp, #96]\n" "ldp q2, q3, [sp, #128]\n"
++		"add sp, sp, #0xa0\n"
++		".private_extern _bt_disp23\n"
++		"_bt_disp23:\n"
++		"sub sp, sp, #0xb0\n" "stp x28, x27, [sp, #0x50]\n" "stp x26, x25, [sp, #0x60]\n" "stp x24, x23, [sp, #0x70]\n"
++		"mov x2, #1\n"
++		"adrp x16, _bt_hook_cont@PAGE\n" "ldr x16, [x16, _bt_hook_cont@PAGEOFF]\n" "br x16\n"
++	);
++}
++
++static void
++bt_install_scan_fix(uintptr_t base)
++{
++	uint32_t *at = (uint32_t *)(base + (0x10058e798UL - 0x100000000UL));
++	vm_address_t page = (vm_address_t)at & ~(vm_address_t)(vm_page_size - 1);
++	kern_return_t kr;
++
++	bt_base = base;
++	if ((vm_address_t)at + 16 > page + vm_page_size || memcmp(at, bt_disp23, 16) != 0) {
++		say("hakios: bt-hook 23 skipped (words %08x %08x %08x %08x)\n", at[0], at[1], at[2], at[3]);
++		return;
++	}
++	kr = vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
++	if (kr != KERN_SUCCESS) {
++		say("hakios: bt-hook 23 vm_protect rw failed (%d)\n", kr);
++		return;
++	}
++	uint32_t jump[4] = { 0x58000050, 0xd61f0200, (uint32_t)(uintptr_t)bt_hook_stub23, (uint32_t)((uintptr_t)bt_hook_stub23 >> 32) };
++	bt_hook_cont = (uintptr_t)at + 16;
++	memcpy(at, jump, 16);
++	kr = vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
++	sys_icache_invalidate(at, 16);
++	say("hakios: bt-hook 23 installed (%d)\n", kr);
++}
++
++extern void _os_log_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
++extern void _os_log_error_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
++extern void _os_log_fault_impl(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size);
++
++static unsigned bluetoothd_said;
++
++static void
++bt_os_log_watched(const char *format, uint8_t *buf, uint32_t size)
++{
++	char text[300] = "";
++	const uint8_t *at = buf + 2, *end = buf + size;
++	unsigned arg = 0, count = buf[1];
++	bool restart = strstr(format, "Bluetooth error") != NULL;
++	bool plain = strcmp(format, "%{public}s") == 0 || strcmp(format, "%s") == 0;
++	bool interesting = restart || plain || strstr(format, "stall") != NULL || strstr(format, "VSC") != NULL ||
++	    strstr(format, "Stack Did Start") != NULL || strstr(format, "power state") != NULL ||
++	    strstr(format, "initialization") != NULL || strstr(format, "Transport") != NULL ||
++	    strstr(format, "identity") != NULL || strstr(format, "Keybag") != NULL || strstr(format, "keybag") != NULL ||
++	    strstr(format, "Error") != NULL || strstr(format, "Failed") != NULL;
++
++	if (!interesting || strstr(format, "PowerManager power state") != NULL || strstr(format, "Failed to retrieve signing ID") != NULL) {
++		return;
++	}
++	for (const char *f = format; *f != 0 && arg < count && at + 2 <= end; f++) {
++		char conversion;
++		uint8_t length;
++
++		if (*f != '%') {
++			continue;
++		}
++		f++;
++		if (*f == '%') {
++			continue;
++		}
++		if (*f == '{') {
++			while (*f != 0 && *f != '}') {
++				f++;
++			}
++			if (*f == '}') {
++				f++;
++			}
++		}
++		while (*f != 0 && strchr("diouxXcsSpf@P", *f) == NULL) {
++			f++;
++		}
++		conversion = *f;
++		if (conversion == 0) {
++			break;
++		}
++		length = at[1];
++		if (at + 2 + length > end) {
++			break;
++		}
++		if (conversion == 's' && length == 8) {
++			const char *string;
++
++			memcpy(&string, at + 2, 8);
++			if (string != NULL && (uintptr_t)string > 0x100000000UL) {
++				snprintf(text + strlen(text), sizeof(text) - strlen(text), " \"%.200s\"", string);
++			}
++		} else if (strchr("diouxXc", conversion) != NULL && (length == 4 || length == 8 || length == 1 || length == 2)) {
++			long long number = 0;
++
++			memcpy(&number, at + 2, length);
++			snprintf(text + strlen(text), sizeof(text) - strlen(text), " %lld", number);
++		}
++		at += 2 + length;
++		arg++;
++	}
++	if (plain && strstr(text, "Bluetooth error") == NULL && strstr(text, "stall") == NULL) {
++		return;
++	}
++	if (restart || strstr(text, "reason=3602") != NULL) {
++		bluetoothd_stalled = 1;
++	}
++	if (bluetoothd_said < 80 || restart) {
++		bluetoothd_said++;
++		say("bt[%d] %s%s\n", getpid(), format, text);
++	}
++}
++
++#define BT_OS_LOG_WRAP(fn) \
++static void fn##_watched(void *dso, void *log, int type, const char *format, uint8_t *buf, uint32_t size) { \
++	if (in_bluetoothd && format != NULL && buf != NULL && size >= 2) { \
++		bt_os_log_watched(format, buf, size); \
++	} \
++	fn(dso, log, type, format, buf, size); \
++}
++BT_OS_LOG_WRAP(_os_log_impl)
++BT_OS_LOG_WRAP(_os_log_error_impl)
++BT_OS_LOG_WRAP(_os_log_fault_impl)
++
++__attribute__((used)) static const struct {
++	const void *replacement;
++	const void *replacee;
++} bt_os_log_interpose[] __attribute__((section("__DATA,__interpose"))) = {
++	{ (const void *)_os_log_impl_watched, (const void *)_os_log_impl },
++	{ (const void *)_os_log_error_impl_watched, (const void *)_os_log_error_impl },
++	{ (const void *)_os_log_fault_impl_watched, (const void *)_os_log_fault_impl },
++};
++
+ __attribute__((constructor))
+ static void
+ hakios_init(void)
+@@ -1140,5 +1386,19 @@ hakios_init(void)
+ 		input_start();
+ 	} else if (strncmp(name, "containermanagerd", 17) == 0) {
+ 		container_manager_fixes();
++	} else if (strcmp(name, "bluetoothd") == 0) {
++		in_bluetoothd = true;
++		for (uint32_t image = 0; image < _dyld_image_count(); image++) {
++			const char *path = _dyld_get_image_name(image);
++
++			if (path != NULL && strcmp(path + (strlen(path) >= 11 ? strlen(path) - 11 : 0), "/bluetoothd") == 0) {
++				uintptr_t hdr = (uintptr_t)_dyld_get_image_header(image);
++				bluetoothd_exit_site1 = hdr + 0x90238;
++				bluetoothd_exit_site2 = hdr + 0x902a8;
++				bt_install_scan_fix(hdr);
++			}
++		}
++		say("hakios: bluetoothd[%d] watched, exit sites %lx %lx\n", getpid(),
++		    (unsigned long)bluetoothd_exit_site1, (unsigned long)bluetoothd_exit_site2);
+ 	}
+ }
+diff --git a/userland/src/inject_sb.c b/userland/src/inject_sb.c
+index 23bb78e..ea15867 100644
+--- a/userland/src/inject_sb.c
++++ b/userland/src/inject_sb.c
+@@ -611,6 +611,180 @@ ring_charging_level(id self, SEL sel)
+ }
+ 
+ /* Keep SpringBoard's normal battery observers awake while the XNU cache changes. */
++
++static void *(*sc_store_create)(CFAllocatorRef, CFStringRef, void *, void *);
++static CFPropertyListRef (*sc_store_copy)(void *, CFStringRef);
++static void *wifi_sc_store;
++static int wifi_last_bars = -1;
++static int wifi_last_assoc = -1;
++
++static bool
++wifi_read_sc_state(bool *joined_out, bool *powered_out, int *rssi_out)
++{
++	bool joined = false, powered = false;
++	int rssi = 0;
++
++	if (wifi_sc_store == NULL) {
++		void *sc = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", RTLD_LAZY);
++		if (sc != NULL) {
++			sc_store_create = (void *(*)(CFAllocatorRef, CFStringRef, void *, void *))dlsym(sc, "SCDynamicStoreCreate");
++			sc_store_copy = (CFPropertyListRef (*)(void *, CFStringRef))dlsym(sc, "SCDynamicStoreCopyValue");
++			if (sc_store_create != NULL && sc_store_copy != NULL) {
++				wifi_sc_store = sc_store_create(kCFAllocatorDefault, CFSTR("hakios-sb-wifi"), NULL, NULL);
++			}
++		}
++	}
++	if (wifi_sc_store == NULL || sc_store_copy == NULL) {
++		return false;
++	}
++
++	CFDictionaryRef link = (CFDictionaryRef)sc_store_copy(wifi_sc_store, CFSTR("State:/Network/Interface/en0/Link"));
++	bool link_active = false;
++	if (link != NULL && CFGetTypeID(link) == CFDictionaryGetTypeID()) {
++		CFTypeRef act = CFDictionaryGetValue(link, CFSTR("Active"));
++		if (act != NULL && CFGetTypeID(act) == CFBooleanGetTypeID()) {
++			link_active = CFBooleanGetValue((CFBooleanRef)act);
++		}
++	}
++	if (link != NULL) {
++		CFRelease(link);
++	}
++
++	CFDictionaryRef ap = (CFDictionaryRef)sc_store_copy(wifi_sc_store, CFSTR("State:/Network/Interface/en0/AirPort"));
++	if (ap != NULL && CFGetTypeID(ap) == CFDictionaryGetTypeID()) {
++		CFTypeRef st = CFDictionaryGetValue(ap, CFSTR("STATE"));
++		int state_val = 0;
++		if (st != NULL && CFGetTypeID(st) == CFNumberGetTypeID()) {
++			CFNumberGetValue((CFNumberRef)st, kCFNumberIntType, &state_val);
++		}
++		CFTypeRef pwr = CFDictionaryGetValue(ap, CFSTR("POWER"));
++		if (pwr != NULL && CFGetTypeID(pwr) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)pwr) > 0) {
++			CFTypeRef p0 = CFArrayGetValueAtIndex((CFArrayRef)pwr, 0);
++			int pv = 0;
++			if (p0 != NULL && CFGetTypeID(p0) == CFNumberGetTypeID() &&
++			    CFNumberGetValue((CFNumberRef)p0, kCFNumberIntType, &pv)) {
++				powered = (pv != 0);
++			}
++		}
++		CFTypeRef rdict = CFDictionaryGetValue(ap, CFSTR("RSSI"));
++		if (rdict != NULL && CFGetTypeID(rdict) == CFDictionaryGetTypeID()) {
++			CFTypeRef agr = CFDictionaryGetValue((CFDictionaryRef)rdict, CFSTR("RSSI_CTL_AGR"));
++			if (agr != NULL && CFGetTypeID(agr) == CFNumberGetTypeID()) {
++				CFNumberGetValue((CFNumberRef)agr, kCFNumberIntType, &rssi);
++			}
++		}
++		joined = (state_val == 4 && link_active);
++	}
++	if (ap != NULL) {
++		CFRelease(ap);
++	}
++
++	*joined_out = joined;
++	*powered_out = powered;
++	*rssi_out = rssi;
++	return true;
++}
++
++static void
++wifi_refresh_indicator(void)
++{
++	Class cls = objc_getClass("SBWiFiManager");
++	id mgr = cls ? ((id (*)(Class, SEL))objc_msgSend)(cls, sel_registerName("sharedInstance")) : NULL;
++	bool sc_joined = false, sc_powered = false;
++	int raw_rssi = 0;
++
++	if (mgr == NULL || !wifi_read_sc_state(&sc_joined, &sc_powered, &raw_rssi)) {
++		return;
++	}
++
++	BOOL sb_enabled = ((BOOL (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("wiFiEnabled"));
++	BOOL sb_assoc = ((BOOL (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("isAssociated"));
++
++	if (sc_powered && !sb_enabled) {
++		((void (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("_updateWiFiDevice"));
++		((void (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("_updateWiFiState"));
++		sb_assoc = ((BOOL (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("isAssociated"));
++	} else if (sc_joined != (sb_assoc ? true : false)) {
++		((void (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("_updateWiFiState"));
++		sb_assoc = ((BOOL (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("isAssociated"));
++	}
++
++	if (sc_joined && sb_assoc) {
++		((void (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("_updateSignalStrength"));
++		int bars = ((int (*)(id, SEL))objc_msgSend)(mgr, sel_registerName("signalStrengthBars"));
++
++		(void)wifi_read_sc_state(&sc_joined, &sc_powered, &raw_rssi);
++		if (raw_rssi < 0 && raw_rssi >= -110) {
++			float scaled = raw_rssi >= -55 ? 1.00f :
++			               raw_rssi >= -68 ? 0.65f :
++			               raw_rssi >= -82 ? 0.30f : 0.10f;
++			int want = scaled > 0.667f ? 3 : (scaled > 0.333f ? 2 : 1);
++
++			if (bars == 0 || bars != want) {
++				((void (*)(id, SEL, int, float))objc_msgSend)(mgr,
++				    sel_registerName("_updateSignalStrengthFromRawRSSI:andScaledRSSI:"),
++				    raw_rssi, scaled);
++				bars = want;
++			}
++		}
++		if (bars != wifi_last_bars || wifi_last_assoc != 1) {
++			wifi_last_bars = bars;
++			wifi_last_assoc = 1;
++			say("hakios: wifi: status bar synced (joined=1 rssi=%d dBm bars=%d/3)\n", raw_rssi, bars);
++		}
++	} else if (!sc_joined && wifi_last_assoc != 0) {
++		wifi_last_bars = 0;
++		wifi_last_assoc = 0;
++		say("hakios: wifi: status bar synced (joined=0)\n");
++	}
++}
++
++static void
++wifi_indicator_sync_start(void)
++{
++	static bool started;
++	if (started) {
++		return;
++	}
++	started = true;
++	Class nc_cls = objc_getClass("NSNotificationCenter");
++	id nc = nc_cls ? ((id (*)(Class, SEL))objc_msgSend)(nc_cls, sel_registerName("defaultCenter")) : NULL;
++	static const char *const names[] = {
++		"SBWifiManagerLinkDidChangeNotification",
++		"SBWifiManagerPrimaryInterfaceMayHaveChangedNotification",
++		"SBWifiManagerPowerStateDidChangeNotification",
++	};
++
++	if (nc != NULL) {
++		for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
++			CFStringRef n = CFStringCreateWithCString(kCFAllocatorDefault, names[i], kCFStringEncodingUTF8);
++			if (n != NULL) {
++				((id (*)(id, SEL, id, id, id, void (^)(id)))objc_msgSend)(nc,
++				    sel_registerName("addObserverForName:object:queue:usingBlock:"),
++				    (id)n, NULL, NULL, ^(__unused id note) {
++					dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC),
++					    dispatch_get_main_queue(), ^{ wifi_refresh_indicator(); });
++					dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
++					    dispatch_get_main_queue(), ^{ wifi_refresh_indicator(); });
++				});
++				CFRelease(n);
++			}
++		}
++	}
++
++	static dispatch_source_t timer;
++	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
++	if (timer != NULL) {
++		dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC),
++		    4 * NSEC_PER_SEC, 500 * NSEC_PER_MSEC);
++		dispatch_source_set_event_handler(timer, ^{
++			wifi_refresh_indicator();
++		});
++		dispatch_resume(timer);
++	}
++	say("hakios: wifi: status bar indicator sync started\n");
++}
++
+ static void
+ battery_post_notifications(void)
+ {
+@@ -629,6 +803,7 @@ battery_post_notifications(void)
+ 	}
+ 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+ 		battery_post_notifications();
++		wifi_indicator_sync_start();
+ 	});
+ }
+ 
+diff --git a/userland/src/net_test.m b/userland/src/net_test.m
+index 1e07b3a..4f2f19f 100644
+--- a/userland/src/net_test.m
++++ b/userland/src/net_test.m
+@@ -545,6 +545,77 @@ wrongjoin(void)
+ 	close(s);
+ }
+ 
++
++typedef const struct __SCPreferences *SCPreferencesRef;
++extern CFStringRef SCDynamicStoreCopyComputerName(SCDynamicStoreRef store, CFStringEncoding *nameEncoding);
++extern SCPreferencesRef SCPreferencesCreate(CFAllocatorRef allocator, CFStringRef name, CFStringRef prefsID);
++extern CFPropertyListRef SCPreferencesGetValue(SCPreferencesRef prefs, CFStringRef key);
++extern Boolean SCPreferencesLock(SCPreferencesRef prefs, Boolean wait);
++extern Boolean SCPreferencesUnlock(SCPreferencesRef prefs);
++extern Boolean SCPreferencesSetComputerName(SCPreferencesRef prefs, CFStringRef name, CFStringEncoding nameEncoding);
++extern Boolean SCPreferencesCommitChanges(SCPreferencesRef prefs);
++extern Boolean SCPreferencesApplyChanges(SCPreferencesRef prefs);
++extern int SCError(void);
++extern const char *SCErrorString(int status);
++
++static void
++device_name(void)
++{
++	char arguments[1024] = "", chosen[64] = "iPhone";
++	size_t size = sizeof(arguments) - 1;
++	double start = seconds();
++	SCPreferencesRef preferences = NULL;
++
++	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
++		for (const char *word = strtok(arguments, " "); word != NULL; word = strtok(NULL, " ")) {
++			if (strncmp(word, "devname=", 8) == 0 && word[8] != 0) {
++				snprintf(chosen, sizeof(chosen), "%s", word + 8);
++			}
++		}
++	}
++	for (;;) {
++		CFStringRef has = SCDynamicStoreCopyComputerName(NULL, NULL);
++
++		if (has != NULL) {
++			printf("net_test: name: already named \"%s\"\n", ((__bridge NSString *)has).UTF8String);
++			CFRelease(has);
++			return;
++		}
++		if (preferences != NULL) {
++			CFRelease(preferences);
++		}
++		preferences = SCPreferencesCreate(NULL, CFSTR("net_test"), NULL);
++		if (preferences != NULL && SCPreferencesGetValue(preferences, CFSTR("CurrentSet")) != NULL) {
++			break;
++		}
++		if (seconds() - start > 90) {
++			printf("net_test: name: configd timeout\n");
++			return;
++		}
++		sleep(1);
++	}
++	CFStringRef name = CFStringCreateWithCString(NULL, chosen, kCFStringEncodingUTF8);
++	bool locked = SCPreferencesLock(preferences, true);
++	bool done = name != NULL && SCPreferencesSetComputerName(preferences, name, kCFStringEncodingUTF8) &&
++	    SCPreferencesCommitChanges(preferences) && SCPreferencesApplyChanges(preferences);
++	int error = done ? 0 : SCError();
++
++	if (locked) {
++		SCPreferencesUnlock(preferences);
++	}
++	if (!done) {
++		printf("net_test: name: \"%s\" not set: %s\n", chosen, SCErrorString(error));
++	} else {
++		printf("net_test: name: set to \"%s\"\n", chosen);
++	}
++	if (name != NULL) {
++		CFRelease(name);
++	}
++	if (preferences != NULL) {
++		CFRelease(preferences);
++	}
++}
++
+ int
+ main(int argc, char **argv)
+ {
+@@ -580,7 +651,15 @@ main(int argc, char **argv)
+ 				reach(argv[++i]);
+ 			} else if (strcmp(step, "wait") == 0 && i + 1 < argc) {
+ 				usleep((useconds_t)(atof(argv[++i]) * 1e6));
++			} else if (strcmp(step, "name") == 0) {
++				device_name();
+ 			} else if (strcmp(step, "wifi") == 0) {
++				fflush(stdout);
++				if (fork() == 0) {
++					device_name();
++					fflush(stdout);
++					_exit(0);
++				}
+ 				wifi();
+ 			} else if (strcmp(step, "watch") == 0 && i + 1 < argc) {
+ 				watch(atof(argv[++i]));
+diff --git a/xnu/files/bsd/dev/hakios.apple80211.c b/xnu/files/bsd/dev/hakios.apple80211.c
+index 8b840f6..2475b58 100644
+--- a/xnu/files/bsd/dev/hakios.apple80211.c
++++ b/xnu/files/bsd/dev/hakios.apple80211.c
+@@ -262,6 +262,28 @@ give(const struct apple80211req *request, const void *data, size_t length)
+ }
+ 
+ /* An access point in the form a scan's result has; the caller has said how much room for elements there is. */
++#define HAKIOS_WIFI_NOISE_DBM   (-95)
++#define APPLE80211_UNIT_DBM     1u
++
++static int16_t
++rssi_snr(int16_t rssi)
++{
++	return (int16_t)(rssi > HAKIOS_WIFI_NOISE_DBM ? rssi - HAKIOS_WIFI_NOISE_DBM : 0);
++}
++
++static bool
++bss_has_ht(const struct hakios_sta_bss *bss)
++{
++	const unsigned len = bss->elements_length <= sizeof(bss->elements) ? bss->elements_length : (unsigned)sizeof(bss->elements);
++
++	for (unsigned at = 0; at + 2 <= len && at + 2 + bss->elements[at + 1] <= len; at += 2 + bss->elements[at + 1]) {
++		if (bss->elements[at] == 45 && bss->elements[at + 1] >= 26) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ static int
+ give_network(const struct apple80211req *request, const struct hakios_sta_bss *bss)
+ {
+@@ -279,6 +301,9 @@ give_network(const struct apple80211req *request, const struct hakios_sta_bss *b
+ 	bzero(result, sizeof(*result));
+ 	result->version = 1;
+ 	channel_fill(&result->channel, bss->frequency, 0);
++	result->noise_known = 1;
++	result->noise = HAKIOS_WIFI_NOISE_DBM;
++	result->snr = rssi_snr(bss->rssi);
+ 	result->rssi = bss->rssi;
+ 	result->beacon_interval = bss->beacon_interval;
+ 	result->capability = bss->capability;
+@@ -444,26 +469,40 @@ get(struct apple80211req *request)
+ 		}
+ 		break;
+ 	}
+-	case 16: {                              /* how strongly it is heard: dBm, per radio and all together, twice over */
++	case 8: {
++		struct {
++			uint32_t version, rate;
++		} answer = { .version = 1, .rate = bss_has_ht(&state->bss) ? 72u : 54u };
++
++		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
++		break;
++	}
++	case 14: {
++		uint32_t active = bss_has_ht(&state->bss) ? 0x10u : (state->bss.frequency >= 5000 ? 0x01u : 0x04u);
++		struct {
++			uint32_t version, phy_mode, active_phy_mode;
++		} answer = { .version = 1, .phy_mode = 0x17u, .active_phy_mode = active };
++
++		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
++		break;
++	}
++	case 16: {
+ 		struct {
+ 			uint32_t version, radios, unit;
+ 			int32_t each[4], all, each_ext[4], all_ext;
+-		} answer = { .version = 1, .radios = 1, .each = { state->bss.rssi }, .all = state->bss.rssi,
+-			     .each_ext = { state->bss.rssi }, .all_ext = state->bss.rssi };
++		} answer = { .version = 1, .radios = 1, .unit = APPLE80211_UNIT_DBM, .each = { state->bss.rssi },
++			     .all = state->bss.rssi, .each_ext = { state->bss.rssi }, .all_ext = state->bss.rssi };
+ 
+ 		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
+ 		break;
+ 	}
+-	case 17: {                              /* the noise: RSSI's form (apple80211_noise_data) */
+-		/*
+-		 * Nothing here measures the noise: -95 dBm is the usual floor of a 20 MHz channel, said so that what
+-		 * asks has a signal-to-noise ratio to work with (11 November: the status bar's Wi-Fi sign stayed at its
+-		 * lowest with this refused; whether this is why is to be seen on the phone).
+-		 */
++	case 17: {
+ 		struct {
+ 			uint32_t version, radios, unit;
+ 			int32_t each[4], all, each_ext[4], all_ext;
+-		} answer = { .version = 1, .radios = 1, .each = { -95 }, .all = -95, .each_ext = { -95 }, .all_ext = -95 };
++		} answer = { .version = 1, .radios = 1, .unit = APPLE80211_UNIT_DBM, .each = { HAKIOS_WIFI_NOISE_DBM },
++			     .all = HAKIOS_WIFI_NOISE_DBM, .each_ext = { HAKIOS_WIFI_NOISE_DBM },
++			     .all_ext = HAKIOS_WIFI_NOISE_DBM };
+ 
+ 		error = state->phase != HAKIOS_STA_JOINED ? ENXIO : give(request, &answer, sizeof(answer));
+ 		break;
+@@ -712,7 +751,11 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
+ 
+ 		if (state != NULL) {
+ 			hakios_sta_state(state);
+-			link.rssi = status == 1 ? state->bss.rssi : 0;
++			if (status == 1) {
++				link.rssi = state->bss.rssi;
++				link.snr = (uint16_t)rssi_snr(state->bss.rssi);
++				link.noise = (uint16_t)(int16_t)HAKIOS_WIFI_NOISE_DBM;
++			}
+ 			kfree_data(state, sizeof(*state));
+ 		}
+ 		post(EVENT_SSID_CHANGED, NULL, 0);
+diff --git a/xnu/files/bsd/dev/hakios.battery.c b/xnu/files/bsd/dev/hakios.battery.c
+index 58030d4..06a44c4 100644
+--- a/xnu/files/bsd/dev/hakios.battery.c
++++ b/xnu/files/bsd/dev/hakios.battery.c
+@@ -172,14 +172,214 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
+ 	}
+ }
+ 
++extern bool hakios_mtk_pmic_read(uint32_t address, uint16_t *value);
++extern bool hakios_mtk_pmic_write(uint32_t address, uint16_t value);
++
++#define MT6366_RTC_AL_MTH       0x05aa
++#define MT6366_CHR_CON0         0x0a88
++#define MT6366_CHR_CHRDET       (1u << 5)
++#define MT6366_FGADC_CON0       0x0d08
++#define MT6366_FGADC_CON1       0x0d0a
++#define MT6366_FG_READ          (1u << 0)
++#define MT6366_FG_CLEAR         (1u << 3)
++#define MT6366_FG_LATCHED       (1u << 15)
++#define MT6366_FGADC_CAR_CON0   0x0d14
++#define MT6366_FGADC_CAR_CON1   0x0d16
++#define MT6366_FGADC_CUR_CON0   0x0d8a
++#define MT6366_AUXADC_ADC0      0x1088
++#define MT6366_AUXADC_RQST0     0x1108
++
++#define MT6366_COUNT_NV         164795
++#define MT6366_FG_COUNT_NA      695500
++#define MT6366_CAR_COUNT_PAH    99427
++#define MT6366_CELL_UAH         5000000
++#define MT6366_CELL_MOHM        130
++#define MT6366_FULL_MV          4410
++#define MT6366_APART_HUNDREDTHS 3000
++
++static bool
++mtkbatt_pmic_until(uint32_t reg, uint16_t mask, uint16_t want, unsigned ms, uint16_t *last)
++{
++	for (unsigned t = 0; t <= ms; t++) {
++		if (hakios_mtk_pmic_read(reg, last) && (*last & mask) == want) {
++			return true;
++		}
++		delay_for_interval(1, NSEC_PER_MSEC);
++	}
++	return false;
++}
++
++static int32_t
++mtkbatt_batadc(void)
++{
++	uint16_t raw = 0;
++
++	if (hakios_mtk_pmic_write(MT6366_AUXADC_RQST0, 1)) {
++		delay_for_interval(3, NSEC_PER_MSEC);
++		if (mtkbatt_pmic_until(MT6366_AUXADC_ADC0, 0x8000, 0x8000, 50, &raw)) {
++			return raw & 0x7fff;
++		}
++	}
++	return -1;
++}
++
++static bool
++mtkbatt_gauge_latch(int16_t *current, uint32_t *charge)
++{
++	uint16_t con1 = 0, got = 0, low = 0, high = 0, cur = 0;
++	bool ok;
++
++	if (!hakios_mtk_pmic_read(MT6366_FGADC_CON1, &con1)) {
++		return false;
++	}
++	con1 &= (uint16_t)~(MT6366_FG_READ | MT6366_FG_CLEAR | MT6366_FG_LATCHED);
++	ok = hakios_mtk_pmic_write(MT6366_FGADC_CON1, con1 | MT6366_FG_READ) &&
++	    mtkbatt_pmic_until(MT6366_FGADC_CON1, MT6366_FG_LATCHED, MT6366_FG_LATCHED, 100, &got) &&
++	    hakios_mtk_pmic_read(MT6366_FGADC_CUR_CON0, &cur) &&
++	    hakios_mtk_pmic_read(MT6366_FGADC_CAR_CON0, &low) &&
++	    hakios_mtk_pmic_read(MT6366_FGADC_CAR_CON1, &high);
++	(void)hakios_mtk_pmic_write(MT6366_FGADC_CON1, con1 | MT6366_FG_CLEAR);
++	(void)mtkbatt_pmic_until(MT6366_FGADC_CON1, MT6366_FG_LATCHED, 0, 100, &got);
++	(void)hakios_mtk_pmic_write(MT6366_FGADC_CON1, con1);
++	if (!ok) {
++		return false;
++	}
++	*current = (int16_t)cur;
++	*charge = ((uint32_t)high << 16) | low;
++	return true;
++}
++
++static int32_t
++mtkbatt_percent_of(int32_t mv)
++{
++	static const struct { int32_t mv, hundredths; } curve[] = {
++		{ 3400, 0 }, { 3620, 500 }, { 3690, 1000 }, { 3745, 2000 }, { 3785, 3000 }, { 3825, 4000 }, { 3885, 5000 },
++		{ 3985, 6000 }, { 4100, 7000 }, { 4225, 8000 }, { 4345, 9000 }, { 4395, 9700 }, { MT6366_FULL_MV, 10000 },
++	};
++
++	if (mv <= curve[0].mv) {
++		return 0;
++	}
++	for (unsigned i = 1; i < sizeof(curve) / sizeof(curve[0]); i++) {
++		if (mv <= curve[i].mv) {
++			return curve[i - 1].hundredths +
++			    (mv - curve[i - 1].mv) * (curve[i].hundredths - curve[i - 1].hundredths) / (curve[i].mv - curve[i - 1].mv);
++		}
++	}
++	return 10000;
++}
++
++static void
++mtkbatt_thread(void *arg, __unused wait_result_t wr)
++{
++	uint32_t level = (uint32_t)(uintptr_t)arg;
++	uint32_t looks = 0, start_charge = 0, unplugged_apart = 0;
++	int32_t kept_mv = 0, kept_ma = 0, start_hundredths = -1;
++	uint16_t rtc = 0;
++	bool counted = false, last_charger = false;
++
++	if (hakios_mtk_pmic_read(MT6366_RTC_AL_MTH, &rtc) && ((rtc >> 8) & 0x7f) >= 1 && ((rtc >> 8) & 0x7f) <= 100) {
++		start_hundredths = (int32_t)((rtc >> 8) & 0x7f) * 100;
++	}
++	delay_for_interval(12000, NSEC_PER_MSEC);
++	for (;; delay_for_interval(level >= 2 ? 2000 : 10000, NSEC_PER_MSEC)) {
++		struct hakios_battery_state st = { .size = sizeof(st) };
++		int32_t sum = 0, good = 0, mv, rest_mv, ma = 0, by_voltage, by_charge = -1;
++		uint16_t chr = 0;
++		int16_t gauge = 0;
++		uint32_t charge = 0;
++		bool charger, have_cur;
++
++		for (unsigned i = 0; i < 4; i++) {
++			int32_t counts = mtkbatt_batadc();
++			if (counts >= 0) {
++				sum += counts;
++				good++;
++			}
++		}
++		if (good == 0) {
++			continue;
++		}
++		mv = (int32_t)((int64_t)(sum / good) * MT6366_COUNT_NV / 1000000);
++		if (mv < 2500 || mv > 4700) {
++			continue;
++		}
++		charger = hakios_mtk_pmic_read(MT6366_CHR_CON0, &chr) && (chr & MT6366_CHR_CHRDET);
++		have_cur = mtkbatt_gauge_latch(&gauge, &charge);
++		if (have_cur) {
++			ma = (int32_t)((int64_t)gauge * MT6366_FG_COUNT_NA / 1000000);
++		}
++		if (looks > 0 && charger != last_charger) {
++			kept_mv = 0;
++			kept_ma = ma;
++			unplugged_apart = 0;
++		}
++		last_charger = charger;
++		rest_mv = mv - ma * MT6366_CELL_MOHM / 1000;
++		kept_mv = kept_mv == 0 ? rest_mv : (kept_mv * 3 + rest_mv) / 4;
++		kept_ma = (kept_ma * 3 + ma) / 4;
++		by_voltage = mtkbatt_percent_of(kept_mv);
++		if (have_cur && start_hundredths >= 0 && level != 3) {
++			if (!counted) {
++				counted = true;
++				start_charge = charge;
++				printf("mtkbatt: Android left %d%% (RTC_AL_MTH %#x); charge base %#x\n",
++				    start_hundredths / 100, rtc, charge);
++			}
++			by_charge = start_hundredths +
++			    (int32_t)((int64_t)(int32_t)(charge - start_charge) * MT6366_CAR_COUNT_PAH / ((int64_t)MT6366_CELL_UAH * 100));
++			by_charge = by_charge < 0 ? 0 : by_charge > 10000 ? 10000 : by_charge;
++			if (!charger && by_charge - by_voltage > MT6366_APART_HUNDREDTHS) {
++				if (++unplugged_apart >= 6) {
++					start_hundredths = -1;
++					by_charge = -1;
++				}
++			} else {
++				unplugged_apart = 0;
++			}
++		}
++		st.percent_hundredths = by_charge >= 0 ? by_charge : by_voltage;
++		st.voltage_uv = mv * 1000;
++		st.current_ua = have_cur ? ma * 1000 : 0;
++		st.temperature_hundredths = 2500;
++		st.design_uah = MT6366_CELL_UAH;
++		st.full_uah = MT6366_CELL_UAH;
++		st.charge_uah = (int32_t)((int64_t)MT6366_CELL_UAH * st.percent_hundredths / 10000);
++		st.present = 1;
++		st.external = charger ? 1 : 0;
++		if (!charger) {
++			st.status = 2;
++		} else if (st.percent_hundredths >= 9950) {
++			st.status = 4;
++		} else if (have_cur && kept_ma <= 0) {
++			st.status = 3;
++		} else {
++			st.status = 1;
++		}
++		hakios_battery_report(&st);
++		if (level >= 2 || (looks % 30) == 0) {
++			printf("mtkbatt: %d.%02d%% (%s), V=%d mV, I=%d mA, chr=%d, status=%d\n",
++			    st.percent_hundredths / 100, st.percent_hundredths % 100,
++			    by_charge >= 0 ? "charge" : "voltage", mv, ma, st.external, st.status);
++		}
++		looks++;
++	}
++}
++
+ void
+ hakios_battery_init(void)
+ {
+-	uint32_t enabled = 0;
++	uint32_t enabled = 0, mtk_level = 0;
+ 	uint64_t shared_pa = 0;
+ 	vm_offset_t page;
+ 	thread_t thread;
+ 
++	if (PE_parse_boot_argn("mtkbatt", &mtk_level, sizeof(mtk_level)) && mtk_level >= 1) {
++		if (kernel_thread_start(mtkbatt_thread, (void *)(uintptr_t)mtk_level, &thread) == KERN_SUCCESS) {
++			thread_deallocate(thread);
++		}
++		return;
++	}
+ 	if (!PE_parse_boot_argn("battery", &enabled, sizeof(enabled)) || !enabled) return;
+ 	if (!PE_parse_boot_argn("battery_shared_pa", &shared_pa, sizeof(shared_pa)) || shared_pa == 0) {
+ 		printf("battery: xnuloader did not provide battery_shared_pa\n");
+diff --git a/xnu/files/bsd/dev/hakios.bt.c b/xnu/files/bsd/dev/hakios.bt.c
+index 1628f77..e6c3135 100644
+--- a/xnu/files/bsd/dev/hakios.bt.c
++++ b/xnu/files/bsd/dev/hakios.bt.c
+@@ -233,15 +233,47 @@ hakios_bt_queue(const uint8_t *bytes, unsigned length)
+  *  - Read_Local_Supported_Commands: the controller leaves the LE commands of octets 25-28 and LE Host Support of octet
+  *    24 clear although it answers them; bluetoothd gives up ("HCI initialization failed"). The bits are OR-ed in.
+  */
+-static uint8_t bt_vsc_sub;              /* the first parameter of the last 0xfce2 command sent: its kind */
++static uint8_t bt_vsc_sub;
++static uint8_t bt_scan_disable;
++static uint32_t bt_err_logged;
+ 
+ static unsigned
+ bt_quirks(uint8_t *packet, unsigned length)
+ {
+ 	static const uint8_t le_commands[4] = { 0xf7, 0xff, 0xff, 0x7f };
+ 
+-	if (length == 7 && packet[0] == 0x04 && packet[1] == 0x0f && packet[2] == 0x04 && packet[3] == 0x01 && packet[4] == 0x01 &&
+-	    (packet[6] >> 2) == 0x3f) {
++	if (length >= 7 && packet[0] == 0x04) {
++		bool is_cc_err = (packet[1] == 0x0e && packet[6] != 0x00);
++		bool is_cs_err = (packet[1] == 0x0f && packet[3] != 0x00);
++		uint8_t op_lo = is_cs_err ? packet[5] : packet[4];
++		uint8_t op_hi = is_cs_err ? packet[6] : packet[5];
++		uint8_t st = is_cs_err ? packet[3] : packet[6];
++		if ((is_cc_err || is_cs_err) && (op_hi >> 2) != 0x3f && bt_err_logged < 64) {
++			bt_err_logged++;
++			bt_say("HCI err (non-VSC): %02x %02x %02x %02x %02x %02x %02x (scan_dis=%u)",
++			    packet[0], packet[1], packet[2], packet[3], packet[4], packet[5], packet[6], bt_scan_disable);
++		}
++		if (length == 7 && (is_cc_err || is_cs_err) && st == 0x0c &&
++		    op_hi == 0x20 && (op_lo == 0x0c || op_lo == 0x42)) {
++			packet[1] = 0x0e;
++			packet[2] = 0x04;
++			packet[3] = 0x01;
++			packet[4] = op_lo;
++			packet[5] = op_hi;
++			packet[6] = 0x00;
++			return 7;
++		}
++	}
++
++	bool vsc_cs = (length == 7 && packet[0] == 0x04 && packet[1] == 0x0f && packet[2] == 0x04 && packet[3] == 0x01 && packet[4] == 0x01 &&
++	    (packet[6] >> 2) == 0x3f);
++	bool vsc_cc = (length == 7 && packet[0] == 0x04 && packet[1] == 0x0e && packet[2] == 0x04 && packet[3] == 0x01 && packet[6] == 0x01 &&
++	    (packet[5] >> 2) == 0x3f);
++	if (vsc_cs || vsc_cc) {
++		uint8_t op_lo = vsc_cs ? packet[5] : packet[4];
++		uint8_t op_hi = vsc_cs ? packet[6] : packet[5];
++		packet[5] = op_lo;
++		packet[6] = op_hi;
+ 		const bool antenna = packet[5] == 0xe2 && packet[6] == 0xfc && (bt_vsc_sub == 0x15 || bt_vsc_sub == 0x36);
+ 		const bool cal = packet[5] == 0x1b && packet[6] == 0xfd;
+ 		const bool data = antenna || cal || (packet[5] == 0x48 && packet[6] == 0xfd);
+@@ -260,7 +292,8 @@ bt_quirks(uint8_t *packet, unsigned length)
+ 		}
+ 		return 7 + extra;
+ 	}
+-	if (length == 7 && memcmp(packet, "\x04\x0f\x04\x01\x01\x5b\x0c", 7) == 0) {
++	if (length == 7 && (memcmp(packet, "\x04\x0f\x04\x01\x01\x5b\x0c", 7) == 0 ||
++	    (memcmp(packet, "\x04\x0e\x04\x01\x5b\x0c", 6) == 0 && packet[6] != 0x00))) {
+ 		packet[1] = 0x0e;
+ 		packet[4] = 0x5b;
+ 		packet[5] = 0x0c;
+@@ -272,7 +305,15 @@ bt_quirks(uint8_t *packet, unsigned length)
+ 		for (unsigned i = 0; i < 4; i++) {
+ 			packet[7 + 25 + i] |= le_commands[i];
+ 		}
++		packet[7 + 18] |= 0x0c;
+ 		packet[7 + 24] |= 0x60;
++		packet[7 + 36] = 0x00;
++		packet[7 + 37] = 0x00;
++		packet[7 + 38] &= (uint8_t)~0x3fu;
++	}
++	if (length >= 7 + 8 && packet[0] == 0x04 && packet[1] == 0x0e && packet[2] == 0x0c &&
++	    packet[4] == 0x03 && packet[5] == 0x20 && packet[6] == 0x00) {
++		packet[7 + 1] &= (uint8_t)~0x30u;
+ 	}
+ 	return length;
+ }
+@@ -567,6 +608,9 @@ bt_bridge(void)
+ 			if (n >= 5 && bt_packet[0] == 1 && bt_packet[1] == 0xe2 && bt_packet[2] == 0xfc) {
+ 				bt_vsc_sub = bt_packet[4];
+ 			}
++			if (n >= 5 && bt_packet[0] == 1 && bt_packet[2] == 0x20 && (bt_packet[1] == 0x0c || bt_packet[1] == 0x42)) {
++				bt_scan_disable = (bt_packet[4] == 0);
++			}
+ 			bt_dump("out", bt_packet, n, &bt_said_out);
+ 			if (bt_send(bt_packet, n) != 0 && errors++ < 8) {
+ 				bt_say("a packet of %u bytes could not be sent", n);
+diff --git a/xnu/files/bsd/dev/hakios.connsys.c b/xnu/files/bsd/dev/hakios.connsys.c
+index a6354a5..9a3c6f7 100644
+--- a/xnu/files/bsd/dev/hakios.connsys.c
++++ b/xnu/files/bsd/dev/hakios.connsys.c
+@@ -185,6 +185,45 @@ clear_bits(vm_offset_t address, uint32_t bits)
+ static uint32_t coclock;
+ static bool connsys_osc_no_ack;               /* (a power-on done again: connsys_thread) */
+ 
++static volatile bool connsys_settled_flag;
++static bool connsys_use_1e;
++
++bool hakios_connsys_wait_settled(unsigned max_ms);
++
++bool
++hakios_connsys_wait_settled(unsigned max_ms)
++{
++	for (unsigned waited = 0; waited < max_ms; waited += 50) {
++		if (connsys_settled_flag) {
++			return true;
++		}
++		delay_for_interval(50, NSEC_PER_MSEC);
++	}
++	return connsys_settled_flag;
++}
++
++static void
++connsys_xo_wcn_on(void)
++{
++	uint16_t cw00 = 0, cw01 = 0, after = 0;
++	uint32_t wanted = 1;
++	bool valid;
++
++	(void)PE_parse_boot_argn("connsys_xo", &wanted, sizeof(wanted));
++	if (!hakios_mtk_pmic_read(0x788, &cw00) || !hakios_mtk_pmic_read(0x78e, &cw01)) {
++		say("connsys: XO_WCN: DCXO_CW00/CW01 read failed\n");
++		return;
++	}
++	valid = (cw00 != 0 && cw00 != 0xffff && cw00 != 0xdead);
++	if (wanted != 0 && valid && (cw00 & 0x20u) == 0) {
++		(void)hakios_mtk_pmic_write(0x788, (uint16_t)(cw00 | 0x20u));
++		delay(2000);
++	}
++	(void)hakios_mtk_pmic_read(0x788, &after);
++	say("connsys: XO_WCN: DCXO_CW00 %#x CW01 %#x -> %#x (EXTBUF2 %u)\n",
++	    cw00, cw01, after, (after >> 5) & 1u);
++}
++
+ static void
+ connsys_supplies_on(void)
+ {
+@@ -249,6 +288,7 @@ connsys_power_on(vm_offset_t spm)
+ 
+ 	say("connsys: step 2: the power-on (supplies, the SPM's CONN domain, the bus protections), the CPU kept in reset\n");
+ 	connsys_powered = true;
++	connsys_xo_wcn_on();
+ 	connsys_supplies_on();
+ 
+ 	/*
+@@ -355,7 +395,7 @@ connsys_power_on(vm_offset_t spm)
+ 
+ /* the EMI LK reserved for CONNSYS (emi-addr / emi-size of its node in the phone's device tree), "ConSys EMI"
+  * in emeraldPkg's memory map: Reserved there, so not the kernel's */
+-#define CONSYS_EMI_PHYS         0x7d000000UL
++#define CONSYS_EMI_PHYS         0x7c000000UL
+ #define CONSYS_EMI_SIZE         0x500000UL
+ #define CONSYS_EMI_COREDUMP     0x88000UL
+ #define CONSYS_EMI_COREDUMP_LEN 0xc8000UL
+@@ -394,17 +434,30 @@ connsys_hash(const uint8_t *bytes, uint32_t length)
+ static bool
+ connsys_firmware_in(vm_offset_t emi)
+ {
+-	static const char *const files[] = {
++	static const char *const files_1d[] = {
+ 		"soc2_2_ram_mcu_1d_1_hdr.bin", "soc2_2_ram_bt_1d_1_hdr.bin", "soc2_2_ram_wifi_1d_1_hdr.bin",
+ 	};
++	static const char *const files_1e[] = {
++		"soc2_2_ram_mcu_1e_1_hdr.bin", "soc2_2_ram_bt_1e_1_hdr.bin", "soc2_2_ram_wifi_1e_1_hdr.bin",
++	};
++	const char *const *files = files_1d;
+ 	const uint8_t *file = NULL;
+ 	uint64_t size = 0;
+ 
+-	/* the RAM disks are there once the BSD side has started: wait for the image for a minute at most */
+-	for (unsigned s = 0; s < 60 && (file = hakios_image_file("fw", files[0], &size, NULL)) == NULL; s++) {
++	connsys_use_1e = false;
++	for (unsigned s = 0; s < 15; s++) {
++		if ((file = hakios_image_file("fw", files_1d[0], &size, NULL)) != NULL) {
++			files = files_1d;
++			break;
++		}
++		if ((file = hakios_image_file("fw", files_1e[0], &size, NULL)) != NULL) {
++			files = files_1e;
++			connsys_use_1e = true;
++			break;
++		}
+ 		delay_for_interval(1, NSEC_PER_SEC);
+ 	}
+-	for (unsigned i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
++	for (unsigned i = 0; i < 3; i++) {
+ 		uint32_t address, type, offset, length;
+ 		uint16_t hw, sw;
+ 
+@@ -3130,7 +3183,7 @@ static uint32_t wifi_steps;
+ static void
+ connsys_wifi(void)
+ {
+-	static const char name[] = "WIFI_RAM_CODE_soc2_2_1d_1.bin";
++	const char *name = connsys_use_1e ? "WIFI_RAM_CODE_soc2_2_1e_1.bin" : "WIFI_RAM_CODE_soc2_2_1d_1.bin";
+ 	const uint8_t *image;
+ 	uint64_t size = 0;
+ 	uint8_t regions, sequence = 0;
+@@ -3440,15 +3493,25 @@ connsys_thread(void *parameter, __unused wait_result_t result)
+ 	    con & 1, (con >> 1) & 1, (con >> 2) & 1, (con >> 3) & 1, (con >> 4) & 1);
+ 	if (steps < 2) {
+ 		say("connsys: stopping after step 1 (connsys=%u): the power-on is connsys=2\n", steps);
++		connsys_settled_flag = true;
+ 		thread_terminate(current_thread());
+ 	}
+ 	PE_parse_boot_argn("connsys_coclock", &coclock, sizeof(coclock));
++	if ((*(volatile uint32_t *)(spm + SPM_PWR_STATUS) & CONN_STA) != 0) {
++		say("connsys: CONN already on from previous boot; power-cycling cleanly\n");
++		connsys_powered = true;
++		connsys_power_off();
++		delay(150000);
++	}
+ 	if (!connsys_power_on(spm)) {
+ 		say("connsys: stopping: the power-on did not end as it should\n");
++		connsys_settled_flag = true;
+ 		thread_terminate(current_thread());
+ 	}
++	connsys_settled_flag = true;
+ 	if (steps < 3) {
+ 		say("connsys: stopping after step 2 (connsys=%u): the CPU is let go with connsys=3\n", steps);
++		connsys_settled_flag = true;
+ 		thread_terminate(current_thread());
+ 	}
+ 	/*
+@@ -3492,6 +3555,7 @@ connsys_thread(void *parameter, __unused wait_result_t result)
+ 		 */
+ 		uint32_t bt = 0;
+ 
++		connsys_settled_flag = true;
+ 		if (PE_parse_boot_argn("connsys_bt", &bt, sizeof(bt)) && bt != 0) {
+ 			if (connsys_wmt_up) {
+ 				hakios_bt_run();
+@@ -3650,6 +3714,7 @@ hakios_connsys_init(void)
+ 		thread_deallocate(thread);
+ 	}
+ 	if (!PE_parse_boot_argn("connsys", &steps, sizeof(steps)) || steps == 0) {
++		connsys_settled_flag = true;
+ 		return;
+ 	}
+ 	if (steps >= 11) {
+diff --git a/xnu/files/bsd/dev/hakios.goodix.c b/xnu/files/bsd/dev/hakios.goodix.c
+index 88c6511..3cd773c 100644
+--- a/xnu/files/bsd/dev/hakios.goodix.c
++++ b/xnu/files/bsd/dev/hakios.goodix.c
+@@ -1424,7 +1424,7 @@ focaltech_poll(void)
+ 		 * left out.
+ 		 */
+ 		static uint8_t previous[FOCALTECH_TOUCH_REPORT_LEN];
+-		static unsigned raw_shown, raw_limit = 40;
++		static unsigned raw_shown, raw_limit = 0;
+ 		static bool raw_arg;
+ 		bool idle = true;
+ 
+@@ -1619,7 +1619,12 @@ static void
+ mspi_reset(void)
+ {
+ 	wr(mtk_spi + MSPI_CMD, rd(mtk_spi + MSPI_CMD) | MSPI_CMD_RST);
++	__builtin_arm_dsb(0xf);
++	delay(2);
+ 	wr(mtk_spi + MSPI_CMD, rd(mtk_spi + MSPI_CMD) & ~MSPI_CMD_RST);
++	__builtin_arm_dsb(0xf);
++	delay(2);
++	(void)rd(mtk_spi + MSPI_STATUS0);
+ }
+ 
+ static const char *
+@@ -1665,10 +1670,20 @@ static bool
+ mtk_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length)
+ {
+ 	bool ok = true;
++	bool multi = length > MSPI_FIFO;
++	uint32_t cmd = rd(mtk_spi + MSPI_CMD);
+ 
+-	wr(mtk_spi + MSPI_CMD, rd(mtk_spi + MSPI_CMD) | MSPI_CMD_PAUSE_EN);
++	(void)rd(mtk_spi + MSPI_STATUS0);
++	if (multi) {
++		cmd |= MSPI_CMD_PAUSE_EN;
++	} else {
++		cmd &= ~MSPI_CMD_PAUSE_EN;
++	}
++	wr(mtk_spi + MSPI_CMD, cmd);
++	__builtin_arm_dsb(0xf);
+ 	for (uint32_t done = 0; done < length && ok;) {
+ 		uint32_t chunk = length - done > MSPI_FIFO ? MSPI_FIFO : length - done;
++		bool last = (done + chunk) >= length;
+ 		uint32_t words = (chunk + 3) / 4, status = 0;
+ 		uint64_t until;
+ 
+@@ -1679,18 +1694,25 @@ mtk_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length)
+ 			for (uint32_t b = 0; b < 4 && 4 * w + b < chunk; b++) {
+ 				v |= (uint32_t)(tx ? tx[done + 4 * w + b] : 0) << (8 * b);
+ 			}
+-			wr(mtk_spi + MSPI_TX_DATA, v);  /* this controller transmits on every transfer (must_tx) */
++			wr(mtk_spi + MSPI_TX_DATA, v);
++		}
++		__builtin_arm_dsb(0xf);
++		cmd = rd(mtk_spi + MSPI_CMD);
++		if (multi && last) {
++			cmd &= ~MSPI_CMD_PAUSE_EN;
+ 		}
+-		wr(mtk_spi + MSPI_CMD, rd(mtk_spi + MSPI_CMD) | (done == 0 ? MSPI_CMD_ACT : MSPI_CMD_RESUME));
+-		nanoseconds_to_absolutetime(10 * NSEC_PER_MSEC, &until);
++		wr(mtk_spi + MSPI_CMD, cmd | (done == 0 ? MSPI_CMD_ACT : MSPI_CMD_RESUME));
++		__builtin_arm_dsb(0xf);
++		nanoseconds_to_absolutetime(3 * NSEC_PER_MSEC, &until);
+ 		until += mach_absolute_time();
+ 		while ((status = rd(mtk_spi + MSPI_STATUS0)) == 0 && mach_absolute_time() < until) {
+ 		}
+ 		if (status == 0) {
+-			if (mspi_timeouts++ < 4) {
+-				say("touch: spi1 transfer of %u bytes did not finish (CMD %#x CFG1 %#x)\n", chunk,
+-				    rd(mtk_spi + MSPI_CMD), rd(mtk_spi + MSPI_CFG1));
++			if (mspi_timeouts++ < 8) {
++				say("touch: spi1 transfer of %u bytes did not finish (CMD %#x CFG1 %#x ST1 %#x)\n", chunk,
++				    rd(mtk_spi + MSPI_CMD), rd(mtk_spi + MSPI_CFG1), rd(mtk_spi + 0x20));
+ 			}
++			mspi_reset();
+ 			ok = false;
+ 			break;
+ 		}
+@@ -1705,15 +1727,13 @@ mtk_spi_transfer(const uint8_t *tx, uint8_t *rx, uint32_t length)
+ 		}
+ 		done += chunk;
+ 	}
+-	wr(mtk_spi + MSPI_CMD, rd(mtk_spi + MSPI_CMD) & ~MSPI_CMD_PAUSE_EN);
+-	mspi_reset();                                   /* chip select goes high */
+ 	return ok;
+ }
+ 
+ static bool
+ mtk_bring_up(void)
+ {
+-	uint32_t spi_hz = 2000000;
++	uint32_t spi_hz = 6000000;
+ 	const char *problem;
+ 
+ 	mtk_gpio = ml_io_map(MTK_GPIO_PHYS, 0x1000);
+@@ -1741,8 +1761,8 @@ mtk_bring_up(void)
+ 	sleep_ms(200);                                  /* the chip starts its firmware */
+ 
+ 	PE_parse_boot_argn("touch_spi_hz", &spi_hz, sizeof(spi_hz));
+-	if (spi_hz < 100000 || spi_hz > 6000000) {      /* the device tree's spi-max-frequency is 6 MHz */
+-		spi_hz = 2000000;
++	if (spi_hz < 100000 || spi_hz > 6000000) {
++		spi_hz = 6000000;
+ 	}
+ 	problem = mtk_spi_init(spi_hz);
+ 	if (problem != NULL) {
+@@ -1794,17 +1814,16 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
+ 	 * altogether -- the touch then waited for the 80 ms look below (13 November: "touch biraz gecikmeli").
+ 	 * A look is one GPIO read; the report is read only when the line says there is one.
+ 	 */
+-	uint32_t poll_us = mtk ? 2000 : 8000, latency = 0, reads = 0;
++	uint32_t poll_us = mtk ? 1000 : 8000, latency = 0, reads = 0;
+ 	uint64_t before = 0, reading = 0;
+ 
+ 	PE_parse_boot_argn("touch_poll_us", &poll_us, sizeof(poll_us));
+ 	PE_parse_boot_argn("touch_lat", &latency, sizeof(latency));
+ 	if (poll_us < 250 || poll_us > 100000) {
+-		poll_us = mtk ? 2000 : 8000;
++		poll_us = mtk ? 1000 : 8000;
+ 	}
+-	idle_looks = 80000 / poll_us;   /* a report read every 80 ms even with the line high, in case it is missed */
+-	/* with a finger down, every 8 ms at the least: a missed pulse costs a move one frame, not 80 ms */
+-	down_looks = poll_us >= 8000 ? 1 : 8000 / poll_us;
++	idle_looks = 80000 / poll_us;
++	down_looks = poll_us >= 4000 ? 1 : 4000 / poll_us;
+ 
+ 	if (mtk) {
+ 		if (!mtk_bring_up()) {
+@@ -1885,7 +1904,8 @@ hakios_goodix_init(void)
+ 		pin_avdd = 53;
+ 	}
+ 	PE_parse_boot_argn("touch_flip", &flip, sizeof(flip));
+-	if (kernel_thread_start(goodix_thread, NULL, &thread) == KERN_SUCCESS) {
++	extern kern_return_t kernel_thread_start_priority(thread_continue_t, void *, integer_t, thread_t *);
++	if (kernel_thread_start_priority(goodix_thread, NULL, 85, &thread) == KERN_SUCCESS) {
+ 		thread_deallocate(thread);
+ 	}
+ }
+diff --git a/xnu/files/bsd/dev/hakios.mali.c b/xnu/files/bsd/dev/hakios.mali.c
+index 480e0db..6c8c718 100644
+--- a/xnu/files/bsd/dev/hakios.mali.c
++++ b/xnu/files/bsd/dev/hakios.mali.c
+@@ -39,6 +39,7 @@
+  */
+ #include <kern/clock.h>
+ #include <kern/thread.h>
++#include <kern/sched_prim.h>
+ #include <libkern/libkern.h>
+ #include <libkern/OSAtomic.h>
+ #include <mach/mach_types.h>
+@@ -51,9 +52,11 @@
+ 
+ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+ extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
++extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
+ extern void loader_log_putc(char c);
+ extern void loader_log_line(const char *line);        /* a whole line under the log's lock: not mixed with another core's */
+ extern bool hakios_mtk_pmic_read(uint32_t address, uint16_t *value);
++extern bool hakios_connsys_wait_settled(unsigned max_ms);
+ extern kern_return_t thread_terminate(thread_t thread);
+ extern uint64_t kvtophys(vm_offset_t va);
+ extern vm_offset_t phystokv(uint64_t pa);
+@@ -230,6 +233,10 @@ static uint64_t *test_page, *job_page;          /* this processor's view of the
+ #define MFG1_PROT_STEP2_0_MASK          ((1u << 21) | (1u << 22))
+ #define MFG1_PROT_STEP2_1_MASK          (1u << 7)
+ #define CLK_CFG_4_SET                   0x054
++#define CLK_CFG_4_CLR                   0x058
++#define MFGPLL_PWR_CON0                 0x274
++#define MALI_G57_MMU_INTID              (32u + 0x18du)
++#define MALI_G57_JOB_INTID              (32u + 0x18eu)
+ #define MFGCFG_CG_CLR                   0x008
+ #define MFG_ASYNC_CON_1                 0x024
+ #define MFG_QCHANNEL_CON                0x0b4
+@@ -903,12 +910,33 @@ static LCK_MTX_DECLARE(mali_wait_lock, &mali_lock_group);
+  * of address space 0 (MMU_IRQ_RAWSTAT bit 0) ends the wait at once: the job stays active and stalled on it, and
+  * waiting the second out only delayed the reset (7 November: four faulted jobs, four seconds).
+  */
++static bool mali_irq_attached;
++static uint64_t mali_job_irqs, mali_mmu_irqs;
++static uint32_t mali_mhz = 1000;
++
++static void
++mali_job_irq_handler(__unused void *context, __unused uint32_t intid)
++{
++	wr(mali_regs + JOB_IRQ_MASK, 0);
++	mali_job_irqs++;
++	thread_wakeup((event_t)&mali_wait_event);
++}
++
++static void
++mali_mmu_irq_handler(__unused void *context, __unused uint32_t intid)
++{
++	wr(mali_regs + MMU_IRQ_MASK, 0);
++	mali_mmu_irqs++;
++	thread_wakeup((event_t)&mali_wait_event);
++}
++
+ static bool
+-wait_job(uint32_t at, uint32_t mask, uint32_t want, uint32_t ms)
++wait_job(uint32_t at, uint32_t mask, uint32_t want, uint32_t ms, bool fragment)
+ {
+ 	uint64_t deadline;
++	int spins = (mali_irq_attached && fragment) ? 2 : 12;
+ 
+-	for (int i = 0; i < 20; i++) {
++	for (int i = 0; i < spins; i++) {
+ 		if ((rd(mali_regs + at) & mask) == want) {
+ 			return true;
+ 		}
+@@ -919,18 +947,31 @@ wait_job(uint32_t at, uint32_t mask, uint32_t want, uint32_t ms)
+ 	}
+ 	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
+ 	while (mach_absolute_time() < deadline) {
+-		uint64_t nap;
+-
+ 		if ((rd(mali_regs + at) & mask) == want) {
+ 			return true;
+ 		}
+ 		if (rd(mali_regs + MMU_IRQ_RAWSTAT) & 1) {
+ 			return false;
+ 		}
+-		clock_interval_to_deadline(200, NSEC_PER_USEC, &nap);
+-		lck_mtx_lock(&mali_wait_lock);
+-		(void)lck_mtx_sleep_deadline(&mali_wait_lock, LCK_SLEEP_DEFAULT, (event_t)&mali_wait_event, THREAD_UNINT, nap);
+-		lck_mtx_unlock(&mali_wait_lock);
++		if (mali_irq_attached && at == JOB_IRQ_RAWSTAT) {
++			assert_wait_deadline((event_t)&mali_wait_event, THREAD_UNINT, deadline);
++			wr(mali_regs + MMU_IRQ_MASK, 1);
++			wr(mali_regs + JOB_IRQ_MASK, mask);
++			if ((rd(mali_regs + at) & mask) != 0 || (rd(mali_regs + MMU_IRQ_RAWSTAT) & 1) != 0) {
++				clear_wait(current_thread(), THREAD_AWAKENED);
++			} else {
++				(void)thread_block(THREAD_CONTINUE_NULL);
++			}
++			wr(mali_regs + JOB_IRQ_MASK, 0);
++			wr(mali_regs + MMU_IRQ_MASK, 0);
++		} else {
++			uint64_t nap;
++
++			clock_interval_to_deadline(200, NSEC_PER_USEC, &nap);
++			lck_mtx_lock(&mali_wait_lock);
++			(void)lck_mtx_sleep_deadline(&mali_wait_lock, LCK_SLEEP_DEFAULT, (event_t)&mali_wait_event, THREAD_UNINT, nap);
++			lck_mtx_unlock(&mali_wait_lock);
++		}
+ 	}
+ 	return (rd(mali_regs + at) & mask) == want;
+ }
+@@ -1252,7 +1293,7 @@ hakios_mali_submit(uint64_t chain, bool fragment)
+ 	wr(mali_regs + js + JS_CONFIG_NEXT, JS_CONFIG_VALUE);
+ 	wr(mali_regs + js + JS_COMMAND_NEXT, JS_COMMAND_START);
+ 	lck_mtx_unlock(&mali_lock);
+-	finished = wait_job(JOB_IRQ_RAWSTAT, (1u << slot) | (1u << (slot + 16)), 1u << slot, 1000);
++	finished = wait_job(JOB_IRQ_RAWSTAT, (1u << slot) | (1u << (slot + 16)), 1u << slot, 1000, fragment);
+ 	lck_mtx_lock(&mali_lock);
+ 	if (!finished) {
+ 		vm_offset_t as = mali_regs + AS_BASE(0);
+@@ -1307,7 +1348,7 @@ hakios_mali_submit(uint64_t chain, bool fragment)
+  * the order panfrost needs -- a pass's vertex and tiler chain before its fragment chain, a pass before the next
+  * that reads it (the Infinix's, since 24 October there).
+  */
+-#define MALI_QUEUE      64
++#define MALI_QUEUE      512
+ static struct {
+ 	uint64_t chain, seq, queued;
+ 	bool fragment;
+@@ -1628,7 +1669,14 @@ mali_thread(void *parameter, __unused wait_result_t result)
+ 	uint16_t en = 0, status = 0, vsel = 0;
+ 	uint32_t pwr, pwr2, cfg4, pll0, pll1, pcw, postdiv;
+ 	bool vgpu_read;
++	uint32_t connsys_steps = 0, wait_connsys = 1;
+ 
++	(void)PE_parse_boot_argn("connsys", &connsys_steps, sizeof(connsys_steps));
++	(void)PE_parse_boot_argn("mali_wait_connsys", &wait_connsys, sizeof(wait_connsys));
++	if (connsys_steps != 0 && wait_connsys != 0) {
++		bool settled = hakios_connsys_wait_settled(20000);
++		say("mali: waited for connsys settle (%s)\n", settled ? "settled" : "timeout");
++	}
+ 	say("mali: step 1: the VGPU supply (PMIC), the MFG power domains (SPM %#lx), the GPU clock\n", SPM_PHYS);
+ 	vgpu_read = hakios_mtk_pmic_read(VGPU_EN, &en) && hakios_mtk_pmic_read(VGPU_STATUS, &status) &&
+ 	    hakios_mtk_pmic_read(VGPU_VSEL, &vsel);
+@@ -1713,6 +1761,30 @@ mali_thread(void *parameter, __unused wait_result_t result)
+ 	mfgcfg = ml_io_map(MFGCFG_PHYS, 0x1000);
+ 	say("mali: MFGCFG CG_CON %#x before\n", rd(mfgcfg + MFGCFG_CG_CON));
+ 	wr(mfgcfg + MFGCFG_CG_CLR, 1);
++	if (mali_mhz >= 390 && mali_mhz <= 1003) {
++		uint32_t posdiv_sel = mali_mhz > 948 ? 1u : 2u;
++		uint32_t posdiv = 1u << posdiv_sel;
++		uint32_t dds = ((((mali_mhz * 10u) * posdiv) << 14) / 26u + 5u) / 10u;
++
++		wr(top + CLK_CFG_4_CLR, 1u << 18);
++		delay(5);
++		if (!(rd(apmixed + MFGPLL_PWR_CON0) & 1u)) {
++			wr(apmixed + MFGPLL_PWR_CON0, rd(apmixed + MFGPLL_PWR_CON0) | 1u);
++			delay(2);
++			wr(apmixed + MFGPLL_PWR_CON0, rd(apmixed + MFGPLL_PWR_CON0) & ~2u);
++			delay(1);
++		}
++		wr(apmixed + MFGPLL_CON1, 0x80000000u | (posdiv_sel << 24) | (dds & 0x3fffffu));
++		if (!(rd(apmixed + MFGPLL_CON0) & 1u)) {
++			wr(apmixed + MFGPLL_CON0, rd(apmixed + MFGPLL_CON0) | 1u);
++		}
++		delay(30);
++		pll1 = rd(apmixed + MFGPLL_CON1);
++		pcw = pll1 & 0x3fffff;
++		postdiv = (pll1 >> 24) & 7;
++		say("mali: MFGPLL raised to %u MHz (con1 %#x, requested %u MHz)\n",
++		    (uint32_t)(((uint64_t)26 * pcw >> 14) >> postdiv), pll1, mali_mhz);
++	}
+ 	wr(top + CLK_CFG_4_SET, 1u << 18);
+ 	wr(mfgcfg + MFG_ASYNC_CON, rd(mfgcfg + MFG_ASYNC_CON) | (1u << 22) | (1u << 23) | (1u << 24) | (1u << 25));
+ 	wr(mfgcfg + MFG_GLOBAL_CON, rd(mfgcfg + MFG_GLOBAL_CON) & ~((1u << 10) | (1u << 9)));
+@@ -1774,6 +1846,15 @@ mali_thread(void *parameter, __unused wait_result_t result)
+ 	reached = 9;
+ 	say("mali: step 9: THE GPU IS UP FOR PROGRAMS: the service HakiosMali (GPU_ID %#x, shader cores %#x)\n", gpu_id,
+ 	    shader_mask);
++	wr(mali_regs + JOB_IRQ_MASK, 0);
++	wr(mali_regs + MMU_IRQ_MASK, 0);
++	wr(mali_regs + JOB_IRQ_CLEAR, 0xffffffffu);
++	wr(mali_regs + MMU_IRQ_CLEAR, 0xffffffffu);
++	if (gic_v3_spi_attach(MALI_G57_JOB_INTID, false, mali_job_irq_handler, NULL) == KERN_SUCCESS &&
++	    gic_v3_spi_attach(MALI_G57_MMU_INTID, false, mali_mmu_irq_handler, NULL) == KERN_SUCCESS) {
++		mali_irq_attached = true;
++		say("mali: GICv3 JOB_IRQ (%u) & MMU_IRQ (%u) attached\n", MALI_G57_JOB_INTID, MALI_G57_MMU_INTID);
++	}
+ 	HakiosMaliStart();
+ 	for (;;) {
+ 		delay(60 * 1000 * 1000);
+@@ -1795,6 +1876,7 @@ hakios_mali_init(void)
+ 	}
+ 	(void)PE_parse_boot_argn("mali_flush", &mali_flush_all, sizeof(mali_flush_all));
+ 	(void)PE_parse_boot_argn("mali_walk", &mali_walk_arg, sizeof(mali_walk_arg));
++	(void)PE_parse_boot_argn("mali_mhz", &mali_mhz, sizeof(mali_mhz));
+ 	if (kernel_thread_start(mali_thread, (void *)(uintptr_t)steps, &thread) == KERN_SUCCESS) {
+ 		thread_deallocate(thread);
+ 	}
+diff --git a/xnu/files/iokit/Kernel/MiniAppleKeyStore.cpp b/xnu/files/iokit/Kernel/MiniAppleKeyStore.cpp
+index f0e367a..1f24526 100644
+--- a/xnu/files/iokit/Kernel/MiniAppleKeyStore.cpp
++++ b/xnu/files/iokit/Kernel/MiniAppleKeyStore.cpp
+@@ -1,26 +1,15 @@
+-/*
+- * MiniAppleKeyStore: a stand-in for Apple's AppleKeyStore (the kernel side of the keybag,
+- * which on real hardware talks to the Secure Enclave), as seen by MobileKeyBag.framework
+- * and libaks.
+- *
+- * It describes one fixed situation: a device that has no passcode -- never locked, unlocked
+- * since boot. No keys exist here. The keychain (securityd) gives every item a key of its own and
+- * has it wrapped by the key of the item's protection class (kAKSWrapKey) before it stores it, and
+- * unwrapped (kAKSUnwrapKey) to read the item: that is answered, so that the keychain works -- but
+- * with nothing secret to wrap with, the "wrapping" is a reversible transformation and protects
+- * nothing (and the keychain lives in /private/var, in memory, and is gone at the next start).
+- * Requests that would need real keys or bags otherwise (creating or loading bags, keys kept in the
+- * key store) are refused, logged once.
+- *
+- * The protocol was worked out from the user-space side of iOS 16.5: selectors, and the
+- * DER-encoded answers ("SET of SEQUENCE { UTF8String key, INTEGER value }").
+- */
++
+ 
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOKitKeys.h>
+ #include <IOKit/IOService.h>
++#include <IOKit/IORegistryEntry.h>
++#include <IOKit/IODeviceTreeSupport.h>
+ #include <IOKit/IOUserClient.h>
+ #include <IOKit/IOMemoryDescriptor.h>
++#include <pexpert/pexpert.h>
++#include <libkern/crypto/aes.h>
++#include <sys/random.h>
+ #include <sys/systm.h>
+ #include <sys/proc.h>
+ 
+@@ -28,37 +17,51 @@
+ 
+ enum {
+ 	kAKSOpenCheck           = 0x00,
+-	kAKSGetLockState        = 0x07,         /* in: handle; out: state flags */
++	kAKSCreateBag           = 0x02,
++	kAKSSaveBag             = 0x03,
++	kAKSUnloadBag           = 0x04,
++	kAKSSetSystem           = 0x05,
++	kAKSLoadBag             = 0x06,
++	kAKSGetLockState        = 0x07,
+ 	kAKSLockDevice          = 0x08,
+ 	kAKSUnlockDevice        = 0x09,
+-	kAKSWrapKey             = 0x0a,         /* in: handle, class; a key; out: the class, the key wrapped */
+-	kAKSUnwrapKey           = 0x0b,         /* in: handle, class; a wrapped key; out: the key */
++	kAKSWrapKey             = 0x0a,
++	kAKSUnwrapKey           = 0x0b,
+ 	kAKSUnlockBag           = 0x0c,
+-	kAKSGetSystem           = 0x0e,         /* out: the handle of the system keybag */
+-	kAKSGetDeviceState      = 0x11,         /* in: handle; out: DER */
+-	kAKSGetBagUUID          = 0x17,         /* out: 16 bytes */
++	kAKSGetSystem           = 0x0e,
++	kAKSGetDeviceState      = 0x11,
++	kAKSGetBagUUID          = 0x17,
+ 	kAKSAssertHold          = 0x1a,
+ 	kAKSAssertDrop          = 0x1b,
+-	kAKSGetConfiguration    = 0x1f,         /* in: handle; out: DER (a big buffer, so out of line) */
++	kAKSGetConfiguration    = 0x1f,
+ 	kAKSLockDeviceNow       = 0x20,
+-	kAKSGetExtendedState    = 0x23,         /* as kAKSGetDeviceState */
++	kAKSGetExtendedState    = 0x23,
+ 	kAKSGeneration          = 0x28,
+ 	kAKSAssertPromote       = 0x64,
+ 	kAKSAssertConsume       = 0x65,
+-	kAKSNotifyStateSet      = 0x66,         /* "the first-unlock notification has been posted" */
++	kAKSNotifyStateSet      = 0x66,
+ 	kAKSNotifyStateIsSet    = 0x67,
+ 	kAKSPrewarm             = 0x73,
+ };
+ 
+-/* state flags: bit 1 no passcode, bit 2 unlocked since boot */
+ #define kAKSStateFlags          0x6
+-/* lock state: 0 unlocked, 1 locked, 2 locking, 3 disabled (no passcode) */
++
+ #define kAKSLockStateDisabled   3
+ 
+-static uint64_t gAKSLogged[4];          /* selectors already reported */
++static uint64_t gAKSLogged[4];
+ static bool     gAKSNotifyState;
+ 
+-/* Append SEQUENCE { UTF8String key, INTEGER value } for a value below 128; returns the new length. */
++static uint32_t gAKSLog;
++static uint8_t  gAKSCalls[256];
++
++static bool     gAKSProbe;
++static bool     gAKSVerbose;
++
++static uint32_t gAKSFlags = kAKSStateFlags;
++static uint32_t gAKSLockState = kAKSLockStateDisabled;
++
++#define redwood_host_keep_add(fmt, ...) IOLog(fmt "\n", ##__VA_ARGS__)
++
+ static size_t
+ derPut(uint8_t * buf, size_t length, const char * key, uint8_t value)
+ {
+@@ -76,21 +79,20 @@ derPut(uint8_t * buf, size_t length, const char * key, uint8_t value)
+ 	return length;
+ }
+ 
+-/* The answer to "device state": every field zero, except the two that say "no passcode, unlocked". */
+ static size_t
+ deviceState(uint8_t * buf)
+ {
+ 	size_t length = 2;
+ 
+-	length = derPut(buf, length, "sb", 0);          /* backoff */
++	length = derPut(buf, length, "sb", 0);
+ 	length = derPut(buf, length, "sr", 0);
+-	length = derPut(buf, length, "ss", kAKSStateFlags);
+-	length = derPut(buf, length, "sas", 0);         /* assertion set */
+-	length = derPut(buf, length, "sfa", 0);         /* failed attempts */
+-	length = derPut(buf, length, "sgs", 0);         /* generation state */
+-	length = derPut(buf, length, "sls", kAKSLockStateDisabled);
+-	length = derPut(buf, length, "sgpe", 0);        /* grace period enabled */
+-	length = derPut(buf, length, "srcd", 0);        /* recovery countdown */
++	length = derPut(buf, length, "ss", gAKSFlags);
++	length = derPut(buf, length, "sas", 0);
++	length = derPut(buf, length, "sfa", 0);
++	length = derPut(buf, length, "sgs", 0);
++	length = derPut(buf, length, "sls", gAKSLockState);
++	length = derPut(buf, length, "sgpe", 0);
++	length = derPut(buf, length, "srcd", 0);
+ 	buf[0] = 0x31;
+ 	buf[1] = (uint8_t) (length - 2);
+ 	return length;
+@@ -101,15 +103,202 @@ configuration(uint8_t * buf)
+ {
+ 	size_t length = 2;
+ 
+-	length = derPut(buf, length, "bd", 0);          /* backoff delay */
+-	length = derPut(buf, length, "gp", 0);          /* grace period */
+-	length = derPut(buf, length, "mua", 10);        /* maximum unlock attempts */
++	length = derPut(buf, length, "bd", 0);
++	length = derPut(buf, length, "gp", 0);
++	length = derPut(buf, length, "mua", 10);
+ 	buf[0] = 0x31;
+ 	buf[1] = (uint8_t) (length - 2);
+ 	return length;
+ }
+ 
+-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
++static const uint8_t kZeroIV[16] = { 0 };
++#define AES_ENC(in, out, ctx) aes_encrypt_cbc(in, kZeroIV, 1, out, ctx)
++#define AES_DEC(in, out, ctx) aes_decrypt_cbc(in, kZeroIV, 1, out, ctx)
++
++static const uint8_t kKWDefaultIV[8] = { 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6 };
++
++static void
++kwWrap(const uint8_t kek[32], const uint8_t * in, size_t length, uint8_t * out)
++{
++	aes_encrypt_ctx ctx;
++	uint8_t b[16];
++	size_t n = length / 8;
++
++	aes_encrypt_key256(kek, &ctx);
++	memcpy(b, kKWDefaultIV, 8);
++	memmove(out + 8, in, length);
++	for (size_t j = 0; j < 6; j++) {
++		for (size_t i = 1; i <= n; i++) {
++			uint64_t t = n * j + i;
++
++			memcpy(b + 8, out + 8 * i, 8);
++			AES_ENC(b, b, &ctx);
++			for (int k = 0; k < 8; k++) {
++				b[7 - k] ^= (uint8_t)(t >> (8 * k));
++			}
++			memcpy(out + 8 * i, b + 8, 8);
++		}
++	}
++	memcpy(out, b, 8);
++	memset(&ctx, 0, sizeof(ctx));
++	memset(b, 0, sizeof(b));
++}
++
++static bool
++kwUnwrap(const uint8_t kek[32], const uint8_t * in, size_t length, uint8_t * out)
++{
++	aes_decrypt_ctx ctx;
++	uint8_t b[16];
++	size_t n = length / 8 - 1;
++	int differ = 0;
++
++	aes_decrypt_key256(kek, &ctx);
++	memcpy(b, in, 8);
++	memmove(out, in + 8, length - 8);
++	for (size_t j = 6; j-- > 0;) {
++		for (size_t i = n; i >= 1; i--) {
++			uint64_t t = n * j + i;
++
++			for (int k = 0; k < 8; k++) {
++				b[7 - k] ^= (uint8_t)(t >> (8 * k));
++			}
++			memcpy(b + 8, out + 8 * (i - 1), 8);
++			AES_DEC(b, b, &ctx);
++			memcpy(out + 8 * (i - 1), b + 8, 8);
++		}
++	}
++	for (int k = 0; k < 8; k++) {
++		differ |= b[k] ^ kKWDefaultIV[k];
++	}
++	memset(&ctx, 0, sizeof(ctx));
++	memset(b, 0, sizeof(b));
++	if (differ) {
++		memset(out, 0, length - 8);
++	}
++	return differ == 0;
++}
++
++#define AKS_CLASSES             16
++#define AKS_KEY                 32
++#define AKS_BAGS                8
++#define AKS_BAG_MAGIC           0x42574b52
++#define AKS_BAG_VERSION         1
++
++struct AKSBag {
++	bool     used;
++	uint32_t type;
++	uint8_t  uuid[16];
++	uint8_t  deviceKey[AKS_KEY];
++	uint8_t  classKey[AKS_CLASSES][AKS_KEY];
++};
++
++struct AKSBagBlob {
++	uint32_t magic, version, type, classes;
++	uint8_t  uuid[16];
++	uint8_t  deviceKey[AKS_KEY];
++	uint8_t  wrapped[AKS_CLASSES * AKS_KEY + 8];
++};
++
++static uint32_t gAKSKeys;
++static IOLock * gAKSLock;
++static AKSBag   gAKSBag[AKS_BAGS];
++static int      gAKSSystem = -1;
++
++static AKSBag *
++bagFor(uint64_t handle)
++{
++	if (handle == 0 && gAKSSystem >= 0) {
++		handle = (uint64_t)gAKSSystem;
++	}
++	if (handle >= AKS_BAGS || !gAKSBag[handle].used) {
++		return NULL;
++	}
++	return &gAKSBag[handle];
++}
++
++static int
++bagSlot(void)
++{
++	for (int i = 1; i < AKS_BAGS; i++) {
++		if (!gAKSBag[i].used) {
++			return i;
++		}
++	}
++	return -1;
++}
++
++static int
++bagCreate(uint32_t type)
++{
++	int handle = bagSlot();
++	AKSBag * bag;
++
++	if (handle < 0) {
++		return -1;
++	}
++	bag = &gAKSBag[handle];
++	bag->used = true;
++	bag->type = type;
++	read_random(bag->uuid, sizeof(bag->uuid));
++	bag->uuid[6] = (bag->uuid[6] & 0x0f) | 0x40;
++	bag->uuid[8] = (bag->uuid[8] & 0x3f) | 0x80;
++	read_random(bag->deviceKey, sizeof(bag->deviceKey));
++	read_random(bag->classKey, sizeof(bag->classKey));
++	return handle;
++}
++
++static size_t
++bagSave(const AKSBag * bag, AKSBagBlob * blob)
++{
++	blob->magic = AKS_BAG_MAGIC;
++	blob->version = AKS_BAG_VERSION;
++	blob->type = bag->type;
++	blob->classes = AKS_CLASSES;
++	memcpy(blob->uuid, bag->uuid, sizeof(blob->uuid));
++	memcpy(blob->deviceKey, bag->deviceKey, sizeof(blob->deviceKey));
++	kwWrap(bag->deviceKey, &bag->classKey[0][0], sizeof(bag->classKey), blob->wrapped);
++	return sizeof(*blob);
++}
++
++static int
++bagLoad(const AKSBagBlob * blob, size_t length)
++{
++	int handle;
++	AKSBag * bag;
++
++	if (length != sizeof(*blob) || blob->magic != AKS_BAG_MAGIC || blob->version != AKS_BAG_VERSION ||
++	    blob->classes != AKS_CLASSES) {
++		return -1;
++	}
++
++	for (handle = 1; handle < AKS_BAGS; handle++) {
++		if (handle != gAKSSystem && gAKSBag[handle].used &&
++		    memcmp(gAKSBag[handle].uuid, blob->uuid, sizeof(blob->uuid)) == 0) {
++			return handle;
++		}
++	}
++	if ((handle = bagSlot()) < 0) {
++		return -2;
++	}
++	bag = &gAKSBag[handle];
++	if (!kwUnwrap(blob->deviceKey, blob->wrapped, sizeof(blob->wrapped), &bag->classKey[0][0])) {
++		return -1;
++	}
++	bag->used = true;
++	bag->type = blob->type;
++	memcpy(bag->uuid, blob->uuid, sizeof(bag->uuid));
++	memcpy(bag->deviceKey, blob->deviceKey, sizeof(bag->deviceKey));
++	return handle;
++}
++
++static void
++bagUnload(int handle)
++{
++	memset(&gAKSBag[handle], 0, sizeof(gAKSBag[handle]));
++	if (gAKSSystem == handle) {
++		gAKSSystem = -1;
++	}
++}
+ 
+ class AppleKeyStore : public IOService
+ {
+@@ -139,15 +328,41 @@ class AppleKeyStoreUserClient : public IOUserClient
+ 
+ 	static IOReturn answer(IOExternalMethodArguments * args, const uint8_t * bytes, size_t length);
+ 
++	bool fDevice, fKeychainKeys;
++
+ public:
++	virtual bool initWithTask(task_t owningTask, void * securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
+ 	virtual IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
+ 	virtual IOReturn registerNotificationPort(mach_port_t port, UInt32 type, io_user_reference_t refCon) APPLE_KEXT_OVERRIDE;
+ 	virtual IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments * args,
+ 	    IOExternalMethodDispatch * dispatch, OSObject * target, void * reference) APPLE_KEXT_OVERRIDE;
++	IOReturn method(uint32_t selector, IOExternalMethodArguments * args);
++	IOReturn keysMethod(uint32_t selector, IOExternalMethodArguments * args);
+ };
+ 
+ OSDefineMetaClassAndStructors(AppleKeyStoreUserClient, IOUserClient);
+ 
++static bool
++hasEntitlement(task_t task, const char * name)
++{
++	OSObject * value = IOUserClient::copyClientEntitlement(task, name);
++	bool held = value == kOSBooleanTrue;
++
++	OSSafeReleaseNULL(value);
++	return held;
++}
++
++bool
++AppleKeyStoreUserClient::initWithTask(task_t owningTask, void * securityID, UInt32 type)
++{
++	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
++		return false;
++	}
++	fDevice = hasEntitlement(owningTask, "com.apple.keystore.device");
++	fKeychainKeys = hasEntitlement(owningTask, "com.apple.keystore.access-keychain-keys");
++	return true;
++}
++
+ IOReturn
+ AppleKeyStoreUserClient::clientClose(void)
+ {
+@@ -157,7 +372,6 @@ AppleKeyStoreUserClient::clientClose(void)
+ 	return kIOReturnSuccess;
+ }
+ 
+-/* keybagd asks to be told about keys to back up and bags to save; there never are any. */
+ IOReturn
+ AppleKeyStoreUserClient::registerNotificationPort(mach_port_t port, UInt32 type, io_user_reference_t refCon)
+ {
+@@ -165,11 +379,6 @@ AppleKeyStoreUserClient::registerNotificationPort(mach_port_t port, UInt32 type,
+ 	return kIOReturnSuccess;
+ }
+ 
+-/*
+- * kAKSWrapKey and kAKSUnwrapKey. A wrapped key is 8 bytes longer than the key, as with AES key
+- * wrap (RFC 3394), which is what callers size their buffers for: a mark, the class, and the key
+- * mixed with a fixed pattern. Not encryption: there is no secret here to encrypt with.
+- */
+ static const uint8_t kWrapMark[4] = { 'H', 'K', 'w', 'r' };
+ 
+ static void
+@@ -180,7 +389,6 @@ wrapMix(uint8_t * bytes, size_t length)
+ 	}
+ }
+ 
+-/* A structure answer; a big buffer on the other side arrives as a memory descriptor. */
+ IOReturn
+ AppleKeyStoreUserClient::answer(IOExternalMethodArguments * args, const uint8_t * bytes, size_t length)
+ {
+@@ -210,11 +418,293 @@ AppleKeyStoreUserClient::answer(IOExternalMethodArguments * args, const uint8_t
+ IOReturn
+ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments * args,
+     IOExternalMethodDispatch * dispatch, OSObject * target, void * reference)
++{
++	uint32_t structureIn = args->structureInputSize, structureOut = args->structureOutputSize;
++	uint32_t scalarsOut = args->scalarOutputCount;
++	IOReturn ret = method(selector, args);
++	char procname[32] = "?", scalars[80] = "";
++	size_t length = 0;
++
++	if (!gAKSLog || selector >= 256 || gAKSCalls[selector] >= 24) {
++		return ret;
++	}
++	gAKSCalls[selector]++;
++	proc_selfname(procname, sizeof(procname));
++	for (uint32_t i = 0; i < args->scalarInputCount && i < 6 && length < sizeof(scalars) - 20; i++) {
++		length += snprintf(scalars + length, sizeof(scalars) - length, "%s%llx", i ? "," : "", args->scalarInput[i]);
++	}
++	IOLog("aks: %s[%d] sel 0x%x in [%s] struct %u/%s%u scalars out %u -> 0x%x\n", procname, proc_selfpid(), selector,
++	    scalars, structureIn, args->structureOutputDescriptor ? "desc " : "", args->structureOutputDescriptor ?
++	    (uint32_t)args->structureOutputDescriptor->getLength() : structureOut, scalarsOut, ret);
++	if (gAKSCalls[selector] == 1) {
++		redwood_host_keep_add("aks: first 0x%x by %s [%s] in %u -> 0x%x", selector, procname, scalars, structureIn, ret);
++	}
++	return ret;
++}
++
++IOReturn
++AppleKeyStoreUserClient::keysMethod(uint32_t selector, IOExternalMethodArguments * args)
++{
++	const uint64_t * in = args->scalarInput;
++	uint64_t * out = args->scalarOutput;
++	IOReturn ret = kIOReturnSuccess;
++	AKSBag * bag;
++	int handle;
++
++	switch (selector) {
++	case kAKSCreateBag:
++	case kAKSSaveBag:
++	case kAKSLoadBag:
++	case kAKSUnloadBag:
++	case kAKSSetSystem:
++		if (!fDevice) {
++			goto refused;
++		}
++		break;
++	case kAKSWrapKey:
++	case kAKSUnwrapKey:
++		if (!fDevice && !fKeychainKeys) {
++			goto refused;
++		}
++		break;
++	default:
++		break;
++	}
++
++	switch (selector) {
++	case kAKSCreateBag:
++		if (args->scalarInputCount < 4 || args->scalarOutputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		if (in[3] != 0) {
++
++			IOLog("aks: a bag with a passcode (%llu bytes) is not made here\n", in[3]);
++			return kIOReturnUnsupported;
++		}
++		IOLockLock(gAKSLock);
++		handle = bagCreate((uint32_t)in[0]);
++		IOLockUnlock(gAKSLock);
++		if (handle < 0) {
++			return kIOReturnNoResources;
++		}
++		out[0] = (uint64_t)handle;
++		args->scalarOutputCount = 1;
++		return kIOReturnSuccess;
++
++	case kAKSSaveBag: {
++		AKSBagBlob blob;
++		size_t length = 0;
++
++		if (args->scalarInputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		IOLockLock(gAKSLock);
++		if ((bag = bagFor(in[0])) != NULL) {
++			length = bagSave(bag, &blob);
++		}
++		IOLockUnlock(gAKSLock);
++		if (length == 0) {
++			return kIOReturnNotFound;
++		}
++		ret = answer(args, (const uint8_t *)&blob, length);
++		memset(&blob, 0, sizeof(blob));
++		return ret;
++	}
++
++	case kAKSLoadBag: {
++		AKSBagBlob blob;
++		size_t length = args->structureInputSize;
++
++		if (args->scalarOutputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		if (args->structureInputDescriptor != NULL) {
++			length = args->structureInputDescriptor->getLength();
++			if (length != sizeof(blob) || args->structureInputDescriptor->readBytes(0, &blob, length) != length) {
++				return kIOReturnBadArgument;
++			}
++		} else if (args->structureInput != NULL && length == sizeof(blob)) {
++			memcpy(&blob, args->structureInput, length);
++		} else {
++			IOLog("aks: a bag of %zu bytes is not one of ours\n", length);
++			return kIOReturnBadArgument;
++		}
++		IOLockLock(gAKSLock);
++		handle = bagLoad(&blob, length);
++		IOLockUnlock(gAKSLock);
++		memset(&blob, 0, sizeof(blob));
++		if (handle < 0) {
++			IOLog("aks: the bag does not load (%d)\n", handle);
++			return handle == -2 ? kIOReturnNoResources : kIOReturnBadArgument;
++		}
++		out[0] = (uint64_t)handle;
++		args->scalarOutputCount = 1;
++		return kIOReturnSuccess;
++	}
++
++	case kAKSUnloadBag:
++		if (args->scalarInputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		IOLockLock(gAKSLock);
++		if (in[0] != 0 && (int)in[0] == gAKSSystem) {
++			ret = kIOReturnNotPermitted;
++		} else if (in[0] != 0 && bagFor(in[0]) != NULL) {
++			bagUnload((int)in[0]);
++		} else {
++			ret = kIOReturnNotFound;
++		}
++		IOLockUnlock(gAKSLock);
++		return ret;
++
++	case kAKSSetSystem:
++		if (args->scalarInputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++
++		IOLockLock(gAKSLock);
++		if (in[0] != 0 && (int)in[0] == gAKSSystem) {
++
++		} else if (in[0] != 0 && (bag = bagFor(in[0])) != NULL) {
++			int old = gAKSSystem;
++
++			if (old >= 0) {
++				bagUnload(old);
++			}
++			if ((handle = bagSlot()) >= 0) {
++				gAKSBag[handle] = *bag;
++				gAKSSystem = handle;
++				redwood_host_keep_add("aks: the system bag set from handle %llu (now handle %d)", in[0], handle);
++			} else {
++				ret = kIOReturnNoResources;
++			}
++		} else {
++			ret = kIOReturnNotFound;
++		}
++		IOLockUnlock(gAKSLock);
++		return ret;
++
++	case kAKSGetSystem:
++		if (args->scalarOutputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++
++		IOLockLock(gAKSLock);
++		handle = gAKSSystem;
++		IOLockUnlock(gAKSLock);
++		if (handle < 0) {
++			return kIOReturnNotFound;
++		}
++		out[0] = (uint64_t)handle;
++		args->scalarOutputCount = 1;
++		return kIOReturnSuccess;
++
++	case kAKSGetBagUUID: {
++		uint8_t uuid[16];
++
++		if (args->scalarInputCount < 1) {
++			return kIOReturnBadArgument;
++		}
++		IOLockLock(gAKSLock);
++		if ((bag = bagFor(in[0])) != NULL) {
++			memcpy(uuid, bag->uuid, sizeof(uuid));
++		}
++		IOLockUnlock(gAKSLock);
++		return bag != NULL ? answer(args, uuid, sizeof(uuid)) : kIOReturnNotFound;
++	}
++
++	case kAKSWrapKey: {
++		uint8_t key[64], wrapped[64 + 8];
++		size_t length = args->structureInputSize;
++		uint64_t keyClass;
++
++		if (args->structureInput == NULL || length < 16 || length > sizeof(key) || length % 8 != 0 ||
++		    args->scalarInputCount < 2) {
++			return kIOReturnBadArgument;
++		}
++		keyClass = in[1] & 0xff;
++		if (keyClass < 1 || keyClass > AKS_CLASSES) {
++			return kIOReturnBadArgument;
++		}
++		memcpy(key, args->structureInput, length);
++		IOLockLock(gAKSLock);
++		if ((bag = bagFor(in[0])) != NULL) {
++			kwWrap(bag->classKey[keyClass - 1], key, length, wrapped);
++		}
++		IOLockUnlock(gAKSLock);
++		memset(key, 0, sizeof(key));
++		if (bag == NULL) {
++			return kIOReturnNotReady;
++		}
++		if (args->scalarOutputCount >= 1) {
++			out[0] = in[1];
++			args->scalarOutputCount = 1;
++		}
++		return answer(args, wrapped, length + 8);
++	}
++
++	case kAKSUnwrapKey: {
++		uint8_t key[64];
++		const uint8_t * wrapped = (const uint8_t *)args->structureInput;
++		size_t length = args->structureInputSize;
++		uint64_t keyClass;
++		bool whole = false;
++
++		if (wrapped == NULL || length <= 8 || length > 8 + sizeof(key) || args->scalarInputCount < 2) {
++			return kIOReturnBadArgument;
++		}
++		keyClass = in[1] & 0xff;
++		if (keyClass < 1 || keyClass > AKS_CLASSES) {
++			return kIOReturnBadArgument;
++		}
++		IOLockLock(gAKSLock);
++		if ((bag = bagFor(in[0])) != NULL && length % 8 == 0) {
++			whole = kwUnwrap(bag->classKey[keyClass - 1], wrapped, length, key);
++		}
++		IOLockUnlock(gAKSLock);
++
++		if (!whole && memcmp(wrapped, kWrapMark, sizeof(kWrapMark)) == 0) {
++			memcpy(key, wrapped + 8, length - 8);
++			wrapMix(key, length - 8);
++			whole = true;
++		} else if (bag == NULL) {
++			return kIOReturnNotReady;
++		} else if (!whole) {
++			return kIOReturnNotPermitted;
++		}
++		ret = answer(args, key, length - 8);
++		memset(key, 0, sizeof(key));
++		return ret;
++	}
++
++	default:
++		return kIOReturnInvalid;
++	}
++
++refused:
++	if (selector < 256 && gAKSCalls[selector] < 24) {
++		char procname[32] = "?";
++
++		proc_selfname(procname, sizeof(procname));
++		IOLog("aks: %s[%d] may not use selector 0x%x (no entitlement for it)\n", procname, proc_selfpid(), selector);
++	}
++	return kIOReturnNotPrivileged;
++}
++
++IOReturn
++AppleKeyStoreUserClient::method(uint32_t selector, IOExternalMethodArguments * args)
+ {
+ 	static const uint8_t bagUUID[16] = { 0x72, 0x65, 0x64, 0x77, 0x6f, 0x6f, 0x64, 0x00, 0x6b, 0x65, 0x79, 0x62, 0x61, 0x67, 0x00, 0x01 };
+ 	uint8_t der[128];
+ 	uint64_t * out = args->scalarOutput;
+ 
++	if (gAKSKeys) {
++		IOReturn ret = keysMethod(selector, args);
++
++		if (ret != kIOReturnInvalid) {
++			return ret;
++		}
++	}
+ 	switch (selector) {
+ 	case kAKSOpenCheck:
+ 	case kAKSLockDevice:
+@@ -232,8 +722,13 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+ 		if (args->scalarOutputCount < 1) {
+ 			return kIOReturnBadArgument;
+ 		}
+-		out[0] = kAKSStateFlags;
++		out[0] = gAKSFlags;
+ 		args->scalarOutputCount = 1;
++		if (gAKSVerbose) {
++			char procname[32] = "?";
++			proc_selfname(procname, sizeof(procname));
++			redwood_host_keep_add("aks: %s[%d] getLockState -> flags %#x", procname, proc_selfpid(), gAKSFlags);
++		}
+ 		return kIOReturnSuccess;
+ 
+ 	case kAKSGetSystem:
+@@ -246,6 +741,12 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+ 
+ 	case kAKSGetDeviceState:
+ 	case kAKSGetExtendedState:
++		if (gAKSVerbose) {
++			char procname[32] = "?";
++			proc_selfname(procname, sizeof(procname));
++			redwood_host_keep_add("aks: %s[%d] getDeviceState sel %#x -> ss %#x sls %u", procname,
++			    proc_selfpid(), selector, gAKSFlags, gAKSLockState);
++		}
+ 		return answer(args, der, deviceState(der));
+ 
+ 	case kAKSGetConfiguration:
+@@ -311,17 +812,75 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+ 		    procname, proc_selfpid(), selector, args->scalarInputCount, args->scalarOutputCount, args->structureInputSize,
+ 		    args->structureOutputSize);
+ 	}
++
++	if (gAKSProbe) {
++		char procname[32] = "?";
++		char head[49] = "";
++
++		if (args->structureInput != NULL) {
++			const uint8_t * b = (const uint8_t *)args->structureInput;
++			uint32_t shown = args->structureInputSize < 24 ? args->structureInputSize : 24;
++
++			for (uint32_t i = 0; i < shown; i++) {
++				snprintf(head + 2 * i, sizeof(head) - 2 * i, "%02x", b[i]);
++			}
++		}
++		proc_selfname(procname, sizeof(procname));
++		redwood_host_keep_add("aks: aks_probe %s[%d] sel 0x%x scalars[%u]=%#llx,%#llx struct %u [%s] -> zeroed %u",
++		    procname, proc_selfpid(), selector, args->scalarInputCount,
++		    args->scalarInputCount > 0 ? args->scalarInput[0] : 0ull,
++		    args->scalarInputCount > 1 ? args->scalarInput[1] : 0ull,
++		    args->structureInputSize, head, args->structureOutputSize);
++		for (uint32_t i = 0; i < args->scalarOutputCount; i++) {
++			out[i] = 0;
++		}
++		if (args->structureOutput != NULL && args->structureOutputSize != 0) {
++			memset(args->structureOutput, 0, args->structureOutputSize);
++		}
++		return kIOReturnSuccess;
++	}
+ 	return kIOReturnUnsupported;
+ }
+ 
+-/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+-
+ void
+ MiniAppleKeyStoreStart(void)
+ {
+-	/* user space looks for it by class, and by the path IOService:/IOResources/AppleKeyStore */
++
+ 	IOService * resources = IOService::getResourceService();
+-	AppleKeyStore * store = OSTypeAlloc(AppleKeyStore);
++	AppleKeyStore * store;
++
++	uint32_t flag = 0;
++
++	PE_parse_boot_argn("aks_log", &gAKSLog, sizeof(gAKSLog));
++	PE_parse_boot_argn("aks_keys", &gAKSKeys, sizeof(gAKSKeys));
++	if (PE_parse_boot_argn("aks_probe", &flag, sizeof(flag)) && flag) {
++		gAKSProbe = true;
++	}
++	flag = 0;
++	if (PE_parse_boot_argn("aks_verbose", &flag, sizeof(flag)) && flag) {
++		gAKSVerbose = true;
++	}
++
++	PE_parse_boot_argn("aks_flags", &gAKSFlags, sizeof(gAKSFlags));
++	PE_parse_boot_argn("aks_lockstate", &gAKSLockState, sizeof(gAKSLockState));
++	if (gAKSFlags != kAKSStateFlags || gAKSLockState != kAKSLockStateDisabled) {
++		redwood_host_keep_add("aks: reporting state flags %#x, lock state %u (from boot-args)", gAKSFlags, gAKSLockState);
++	}
++	gAKSLock = IOLockAlloc();
++	if (gAKSKeys) {
++
++		IORegistryEntry * defaults = IORegistryEntry::fromPath("/defaults", gIODTPlane);
++		OSData * yes = OSData::withBytes("\1\0\0\0", 4);
++
++		if (defaults != NULL && yes != NULL) {
++			defaults->setProperty("no-effaceable-storage", yes);
++		} else {
++			IOLog("aks: no /defaults in the device tree: keybagd will look for the effaceable storage\n");
++		}
++		OSSafeReleaseNULL(yes);
++		OSSafeReleaseNULL(defaults);
++	}
++	store = OSTypeAlloc(AppleKeyStore);
+ 
+ 	if (resources == NULL || store == NULL || !store->init() || !store->attach(resources)) {
+ 		OSSafeReleaseNULL(store);
+diff --git a/xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp b/xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp
+index 407c8df..339213b 100644
+--- a/xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp
++++ b/xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp
+@@ -23,6 +23,7 @@
+ #include <libkern/c++/OSBoolean.h>
+ #include <kern/thread_call.h>
+ #include <kern/thread.h>
++#include <kern/sched_prim.h>
+ #include <kern/clock.h>
+ #include <pexpert/pexpert.h>
+ #include <sys/systm.h>
+@@ -158,7 +159,7 @@ static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 1);
+  * drawRows()). Three by default: a frame is in the panel's memory 3 ms after its turn instead of 9
+  * to 10 (the phone, 15 October; fb_threads=1 is how it was).
+  */
+-static TUNABLE(uint32_t, gThreads, "fb_threads", 3);
++static TUNABLE(uint32_t, gThreads, "fb_threads", 6);
+ #define SWAP_QUEUE              2                       /* frames that may wait for the panel at most (fb_queue) */
+ static TUNABLE(uint32_t, gQueue, "fb_queue", 2);
+ static inline unsigned
+@@ -227,7 +228,15 @@ class IOMobileFramebuffer : public IOService
+ 
+ public:
+ 	IOLock *        fLock;
+-	uint8_t *       fBase;                  /* the boot framebuffer: the panel */
++	uint8_t *       fBase;
++	volatile uint32_t * fOvl;
++	uint8_t *       fFlipVA[2];
++	uint32_t        fFlipPA[2];
++	unsigned        fFront;
++	bool            fFlip;
++	bool            fHwVsync;
++	uint64_t        fVsyncPeriod;
++	uint64_t        fLastVsync;
+ 	uint32_t        fPanelWidth, fPanelHeight, fRowBytes;
+ 	uint32_t        fWidth, fHeight;        /* the display as user space sees it */
+ 	MiniIOSurface * fDefaultSurface;
+@@ -294,6 +303,9 @@ public:
+ 
+ 	virtual bool start(IOService * provider) APPLE_KEXT_OVERRIDE;
+ 	void publishModes(void);
++	void vsyncStart(void);
++	void flipInit(void);
++	uint64_t waitHwVsync(void);
+ 	MiniIOSurface * defaultSurface(void);
+ 	void present(const uint8_t * swap);
+ 	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
+@@ -386,6 +398,234 @@ IOMobileFramebuffer::publishModes(void)
+ 	OSSafeReleaseNULL(color);
+ }
+ 
++
++#define FLIP_OVL_PHYS           0x14006000ULL
++#define FLIP_OVL_INTEN          0x004
++#define FLIP_OVL_INTSTA         0x008
++#define FLIP_OVL_EN             0x00c
++#define FLIP_OVL_L0_ADDR        0xf40
++#define FLIP_OVL_INTID          (32u + 0x120u)
++#define FLIP_FB_POOL_BASE       0xfe0d0000ULL
++#define FLIP_FB_POOL_SIZE       0x1f2f000ULL
++
++extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++extern "C" vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
++extern "C" uint64_t kvtophys(vm_offset_t va);
++#define HAKIOS_VM_WIMG_WCOMB 0x6u
++extern "C" kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge,
++    void (*handler)(void *context, uint32_t intid), void *context);
++extern "C" void gic_v3_spi_detach(uint32_t intid);
++
++static TUNABLE(uint32_t, gFlipOn, "fb_flip", 1);
++
++static volatile uint32_t * gOvlRegs;
++static volatile uint64_t gOvlVsyncSeq;
++static volatile uint64_t gOvlVsyncTime;
++static volatile uint64_t gOvlVsyncPeriod;
++static bool gOvlIrqActive;
++static uint32_t gFbBasePA;
++
++extern "C" void
++hakios_fb_quiesce(void)
++{
++	volatile uint32_t * ovl = gOvlRegs;
++
++	if (ovl == NULL) {
++		return;
++	}
++	ovl[FLIP_OVL_INTEN / 4] = 0;
++	ovl[FLIP_OVL_INTSTA / 4] = 0;
++	if (gFbBasePA != 0) {
++		ovl[FLIP_OVL_L0_ADDR / 4] = gFbBasePA;
++	}
++	__builtin_arm_dsb(0xf);
++}
++
++static void
++ovl_vsync_irq_handler(__unused void * context, __unused uint32_t intid)
++{
++	volatile uint32_t * ovl = gOvlRegs;
++
++	if (ovl == NULL) {
++		return;
++	}
++	uint32_t sta = ovl[FLIP_OVL_INTSTA / 4];
++
++	ovl[FLIP_OVL_INTSTA / 4] = ~sta;
++	__builtin_arm_dsb(0xf);
++	if (sta & 0x2u) {
++		uint64_t edge = mach_absolute_time();
++		uint64_t prev = gOvlVsyncTime;
++		uint64_t period = gOvlVsyncPeriod;
++
++		if (prev != 0 && edge > prev && period != 0) {
++			uint64_t dt = edge - prev;
++
++			if (dt >= period * 7 / 8 && dt <= period * 9 / 8) {
++				gOvlVsyncPeriod = (period * 7 + dt) / 8;
++			}
++		}
++		gOvlVsyncTime = edge;
++		gOvlVsyncSeq++;
++		thread_wakeup((event_t) &gOvlVsyncSeq);
++	}
++}
++
++void
++IOMobileFramebuffer::vsyncStart(void)
++{
++	if (fOvl == NULL) {
++		fOvl = (volatile uint32_t *) ml_io_map(FLIP_OVL_PHYS, 0x1000);
++	}
++	if (fOvl == NULL) {
++		return;
++	}
++	uint64_t ts[4], deadline;
++	unsigned hits = 0;
++
++	fOvl[FLIP_OVL_INTSTA / 4] = 0;
++	__builtin_arm_dsb(0xf);
++	clock_interval_to_deadline(80, kMillisecondScale, &deadline);
++	while (hits < 4 && mach_absolute_time() < deadline) {
++		uint32_t sta = fOvl[FLIP_OVL_INTSTA / 4];
++
++		if (sta & 0x2u) {
++			ts[hits++] = mach_absolute_time();
++			fOvl[FLIP_OVL_INTSTA / 4] = ~sta;
++			__builtin_arm_dsb(0xf);
++		} else {
++			IODelay(50);
++		}
++	}
++	if (hits >= 3) {
++		uint64_t dt = (ts[hits - 1] - ts[1]) / (hits - 2), ns = 0;
++
++		absolutetime_to_nanoseconds(dt, &ns);
++		if (ns >= 6000000ULL && ns <= 40000000ULL) {
++			fHwVsync = true;
++			fVsyncPeriod = dt;
++			fLastVsync = ts[hits - 1];
++			IOLog("MiniIOMobileFramebuffer: hw vsync active, period %llu us (OVL_EN=%#x)\n",
++			    ns / 1000, fOvl[FLIP_OVL_EN / 4]);
++			gOvlRegs = fOvl;
++			gOvlVsyncPeriod = dt;
++			gOvlVsyncTime = ts[hits - 1];
++			gOvlVsyncSeq = 0;
++			fOvl[FLIP_OVL_INTEN / 4] = 0;
++			fOvl[FLIP_OVL_INTSTA / 4] = 0;
++			__builtin_arm_dsb(0xf);
++			if (gic_v3_spi_attach(FLIP_OVL_INTID, false, ovl_vsync_irq_handler, NULL) == KERN_SUCCESS) {
++				uint64_t probeEnd;
++
++				fOvl[FLIP_OVL_INTEN / 4] = 0x2u;
++				__builtin_arm_dsb(0xf);
++				clock_interval_to_deadline(50, kMillisecondScale, &probeEnd);
++				while (gOvlVsyncSeq < 2 && mach_absolute_time() < probeEnd) {
++					IODelay(100);
++				}
++				if (gOvlVsyncSeq >= 2) {
++					gOvlIrqActive = true;
++					IOLog("MiniIOMobileFramebuffer: OVL0 GICv3 VBLANK IRQ (%u) active (%llu edges)\n",
++					    FLIP_OVL_INTID, (unsigned long long) gOvlVsyncSeq);
++				} else {
++					fOvl[FLIP_OVL_INTEN / 4] = 0;
++					__builtin_arm_dsb(0xf);
++					gic_v3_spi_detach(FLIP_OVL_INTID);
++				}
++			}
++		}
++	}
++}
++
++void
++IOMobileFramebuffer::flipInit(void)
++{
++	if (fOvl == NULL) {
++		return;
++	}
++	uint64_t fbPhys = kvtophys((vm_offset_t) fBase);
++	uint32_t prevAddr = fOvl[FLIP_OVL_L0_ADDR / 4];
++	uint32_t srcCon = fOvl[0x02c / 4];
++	uint64_t pageSize = (uint64_t) fPanelHeight * (uint64_t) fRowBytes;
++
++	if (fbPhys >= FLIP_FB_POOL_BASE && fbPhys < FLIP_FB_POOL_BASE + FLIP_FB_POOL_SIZE) {
++		gFbBasePA = (uint32_t) fbPhys;
++		fOvl[FLIP_OVL_L0_ADDR / 4] = gFbBasePA;
++		__builtin_arm_dsb(0xf);
++	}
++	uint32_t curAddr = fOvl[FLIP_OVL_L0_ADDR / 4];
++	IOLog("MiniIOMobileFramebuffer: OVL0 reset prev=%#x cur=%#x fbPhys=%#llx src_con=%#x en=%#x\n",
++	    prevAddr, curAddr, fbPhys, srcCon, fOvl[FLIP_OVL_EN / 4]);
++	if (!gFlipOn) {
++		return;
++	}
++	if (gFbBasePA == 0 || (uint64_t) gFbBasePA + pageSize * 2 > FLIP_FB_POOL_BASE + FLIP_FB_POOL_SIZE) {
++		IOLog("MiniIOMobileFramebuffer: fb_flip skipped (fbPhys=%#llx, pageSize=%#llx)\n", fbPhys, pageSize);
++		return;
++	}
++	vm_offset_t second = ml_io_map_unmappable((vm_offset_t) (gFbBasePA + pageSize), (vm_size_t) pageSize, HAKIOS_VM_WIMG_WCOMB);
++	if (second == 0) {
++		IOLog("MiniIOMobileFramebuffer: fb_flip map failed\n");
++		return;
++	}
++	fFlipVA[0] = fBase;
++	fFlipVA[1] = (uint8_t *) second;
++	fFlipPA[0] = gFbBasePA;
++	fFlipPA[1] = (uint32_t) (gFbBasePA + pageSize);
++	fFront = 0;
++	fFlip = true;
++	IOLog("MiniIOMobileFramebuffer: fb_flip active (buf0=%#x buf1=%#x, %llu KB each)\n",
++	    fFlipPA[0], fFlipPA[1], pageSize / 1024);
++}
++
++uint64_t
++IOMobileFramebuffer::waitHwVsync(void)
++{
++	uint64_t now = mach_absolute_time(), deadline;
++
++	if (!fHwVsync || fOvl == NULL) {
++		return now;
++	}
++	if (gOvlIrqActive) {
++		uint64_t seq = gOvlVsyncSeq;
++		uint64_t last = gOvlVsyncTime;
++		uint64_t period = gOvlVsyncPeriod;
++
++		if (last != 0 && period != 0 && now >= last && (now - last) <= (period / 10)) {
++			fVsyncPeriod = period;
++			fLastVsync = last;
++			return last;
++		}
++		clock_interval_to_deadline(25, kMillisecondScale, &deadline);
++		assert_wait_deadline((event_t) &gOvlVsyncSeq, THREAD_UNINT, deadline);
++		if (gOvlVsyncSeq != seq) {
++			clear_wait(current_thread(), THREAD_AWAKENED);
++		} else {
++			(void) thread_block(THREAD_CONTINUE_NULL);
++		}
++		fVsyncPeriod = gOvlVsyncPeriod;
++		fLastVsync = gOvlVsyncTime;
++		return fLastVsync != 0 ? fLastVsync : mach_absolute_time();
++	}
++	fOvl[FLIP_OVL_INTSTA / 4] = 0;
++	__builtin_arm_dsb(0xf);
++	clock_interval_to_deadline(25, kMillisecondScale, &deadline);
++	while (mach_absolute_time() < deadline) {
++		uint32_t sta = fOvl[FLIP_OVL_INTSTA / 4];
++
++		if (sta & 0x2u) {
++			uint64_t edge = mach_absolute_time();
++			fOvl[FLIP_OVL_INTSTA / 4] = ~sta;
++			__builtin_arm_dsb(0xf);
++			fLastVsync = edge;
++			return edge;
++		}
++		IODelay(20);
++	}
++	fLastVsync = mach_absolute_time();
++	return fLastVsync;
++}
++
+ bool
+ IOMobileFramebuffer::start(IOService * provider)
+ {
+@@ -443,6 +683,8 @@ IOMobileFramebuffer::start(IOService * provider)
+ 	fColumnWeight = IONewZero(uint16_t, fPanelWidth);
+ 	fDiff = gDiff != 0;
+ 	fDiffLeft = fDiffTop = ~0u;
++	vsyncStart();
++	flipInit();
+ 	IOLog("MiniIOMobileFramebuffer: display %ux%u on a panel of %ux%u (%u bytes per row)\n", fWidth, fHeight,
+ 	    fPanelWidth, fPanelHeight, fRowBytes);
+ 
+@@ -655,19 +897,30 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+ 				}
+ 			}
+ 		}
+-		if (filter) {
+-			const uint32_t * __restrict column = fColumn + cx0;
+-			const uint16_t * __restrict weights = fColumnWeight + cx0;
+-			uint32_t * __restrict out = to + cx0;
++		{
++			uint32_t n = (uint32_t) (cx1 - cx0);
++			uint32_t rowBuf[1280];
++			uint32_t * __restrict out = n <= 1280 ? rowBuf : (to + cx0);
+ 
+-			for (uint32_t i = 0, n = (uint32_t) (cx1 - cx0); i < n; i++) {
+-				uint32_t c = column[i], w = weights[i], a = from[c];
++			if (filter) {
++				const uint32_t * __restrict column = fColumn + cx0;
++				const uint16_t * __restrict weights = fColumnWeight + cx0;
+ 
+-				out[i] = w == 0 || a == from[c + 1] ? a : blend(a, from[c + 1], w);
++				for (uint32_t i = 0; i < n; i++) {
++					uint32_t c = column[i], w = weights[i], a = from[c];
++					uint32_t b = from[c + 1];
++
++					out[i] = (w == 0 || a == b) ? a : blend(a, b, w);
++				}
++			} else {
++				const uint32_t * __restrict column = fColumn + cx0;
++
++				for (uint32_t i = 0; i < n; i++) {
++					out[i] = from[column[i]];
++				}
+ 			}
+-		} else {
+-			for (int32_t x = cx0; x < cx1; x++) {
+-				to[x] = from[fColumn[x]];
++			if (out == rowBuf) {
++				memcpy(to + cx0, rowBuf, (size_t) n * 4);
+ 			}
+ 		}
+ 	}
+@@ -942,7 +1195,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 	}
+ 	fStatWaiting += mach_absolute_time() - began;
+ 	began = ready = mach_absolute_time();
+-	if (gOnTheBeat) {
++	if (gOnTheBeat && !fFlip) {
+ 		uint64_t period, aim, next;
+ 
+ 		nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
+@@ -966,31 +1219,16 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 			began = mach_absolute_time();
+ 		}
+ 	}
+-	shown = began;
+-	/* its turn has come: the swap after it may be handed over */
+-	IOLockLock(fSwapLock);
+-	fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
+-	fSwapsWaiting--;
+-	IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
+-	IOLockUnlock(fSwapLock);
+ 	IOLockLock(fLock);
+-	if (fLastFrame != 0) {
+-		absolutetime_to_nanoseconds(began - fLastFrame, &nanos);
+-		nanos /= NSEC_PER_MSEC;
+-		if (nanos >= FRAME_PAUSE) {
+-			fFramePauses++;
+-		} else {
+-			fFrameTimes[nanos < FRAME_TIMES ? nanos : FRAME_TIMES]++;
+-			fFrameLongest = nanos > fFrameLongest ? (uint32_t) nanos : fFrameLongest;
+-		}
+-	}
+-	fLastFrame = began;
+ 	report = fSwapsShown < 8;
+ 	if (report) {
+ 		IOLog("MiniIOMobileFramebuffer: swap %u (#%u): surfaces %u %u %u %u, layers set 0x%x cleared 0x%x\n",
+ 		    swapWord(swap, SWAP_ID), fSwapsShown, swapWord(swap, SWAP_SURFACE(0)), swapWord(swap, SWAP_SURFACE(1)),
+ 		    swapWord(swap, SWAP_SURFACE(2)), swapWord(swap, SWAP_SURFACE(3)), set, swapWord(swap, SWAP_LAYERS_CLEARED));
+ 	}
++	if (fFlip) {
++		fBase = fFlipVA[fFront ^ 1];
++	}
+ 	for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+ 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
+ 		int32_t src[4], dst[4];
+@@ -1040,6 +1278,37 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 		}
+ 	}
+ 	drawn = mach_absolute_time();
++	IOLockLock(fSwapLock);
++	fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
++	fSwapsWaiting--;
++	IOLockWakeup(fSwapLock, &fSwapsWaiting, true);
++	IOLockUnlock(fSwapLock);
++	if (fFlip) {
++		__builtin_arm_dsb(0xf);
++		if (gOnTheBeat && fHwVsync) {
++			uint64_t waitStart = mach_absolute_time();
++			(void) waitHwVsync();
++			fStatOnBeat++;
++			fStatBeatWait += mach_absolute_time() - waitStart;
++		}
++		fOvl[FLIP_OVL_L0_ADDR / 4] = fFlipPA[fFront ^ 1];
++		__builtin_arm_dsb(0xf);
++		fFront ^= 1;
++		shown = mach_absolute_time();
++	} else {
++		shown = began;
++	}
++	if (fLastFrame != 0) {
++		absolutetime_to_nanoseconds(shown - fLastFrame, &nanos);
++		nanos /= NSEC_PER_MSEC;
++		if (nanos >= FRAME_PAUSE) {
++			fFramePauses++;
++		} else {
++			fFrameTimes[nanos < FRAME_TIMES ? nanos : FRAME_TIMES]++;
++			fFrameLongest = nanos > fFrameLongest ? (uint32_t) nanos : fFrameLongest;
++		}
++	}
++	fLastFrame = shown;
+ 	if (recorded != NULL) {
+ 		record(recorded);
+ 	}
+@@ -1232,11 +1501,24 @@ IOMobileFramebufferUserClient::armVSync(void)
+ {
+ 	uint64_t period, now = mach_absolute_time();
+ 
+-	/* one refresh after the last, not after whenever we got round to this: the rate does not drift */
+-	nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
+-	fVSyncTime += period;
+-	if (fVSyncTime <= now || fVSyncTime > now + 2 * period) {
+-		fVSyncTime = now + period;
++	if (fOwner != NULL && fOwner->fHwVsync && fOwner->fVsyncPeriod != 0 && fOwner->fLastVsync != 0) {
++		uint64_t base = gOvlIrqActive && gOvlVsyncTime != 0 ? gOvlVsyncTime : fOwner->fLastVsync;
++
++		period = gOvlIrqActive && gOvlVsyncPeriod != 0 ? gOvlVsyncPeriod : fOwner->fVsyncPeriod;
++		if (base <= now) {
++			fVSyncTime = base + ((now - base) / period + 1) * period;
++		} else {
++			fVSyncTime = base;
++		}
++		if (fVSyncTime <= now + period / 8) {
++			fVSyncTime += period;
++		}
++	} else {
++		nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
++		fVSyncTime += period;
++		if (fVSyncTime <= now || fVSyncTime > now + 2 * period) {
++			fVSyncTime = now + period;
++		}
+ 	}
+ 	thread_call_enter_delayed(fVSyncCall, fVSyncTime);
+ }
+diff --git a/xnu/files/osfmk/arm64/loader_return.c b/xnu/files/osfmk/arm64/loader_return.c
+index 9dcd99b..29b588d 100644
+--- a/xnu/files/osfmk/arm64/loader_return.c
++++ b/xnu/files/osfmk/arm64/loader_return.c
+@@ -49,6 +49,7 @@ extern void hakios_adreno_stop(void);
+ extern void hakios_adreno_minute(void);
+ extern void hakios_wifi_stop(void);
+ extern void hakios_wifi_quiesce(void);
++extern void hakios_fb_quiesce(void);
+ extern void hakios_adsp_stop(void);
+ extern void hakios_adsp_quiesce(void);
+ extern void hakios_mpss_stop(void);
+@@ -373,6 +374,7 @@ loader_return(void)
+ #endif
+ 	hakios_ufs_quiesce();          /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
+ 	hakios_adreno_quiesce();       /* the GPU block, if it was started, has tables in memory that is about to be reused */
++	hakios_fb_quiesce();
+ 	hakios_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
+ 	hakios_adsp_quiesce();         /* nor the audio DSP */
+ 	hakios_mpss_quiesce();         /* nor the modem */
+diff --git a/xnuloader/loader.c b/xnuloader/loader.c
+index d5d9664..321b744 100644
+--- a/xnuloader/loader.c
++++ b/xnuloader/loader.c
+@@ -4506,7 +4506,7 @@ static int download_to_ramdisk;     /* set by "oem ramdisk" for the one download
+ static uint8_t *usb_rx_buf, *usb_tx_buf;
+ static int usb_connected;
+ 
+-static const uint8_t usb_dev_desc[18] = { 18, 1, 0x10, 0x02, 0, 0, 0, 64, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
++static const uint8_t usb_dev_desc[18] = { 18, 1, 0x00, 0x02, 0, 0, 0, 64, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
+ static const uint8_t usb_ss_dev_desc[18] = { 18, 1, 0x00, 0x03, 0, 0, 0, 9, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
+ static const uint8_t usb_cfg_desc[32] = {
+ 	9, 2, 32, 0, 1, 1, 0, 0x80, 0x50,
+@@ -4912,7 +4912,6 @@ usb_poll_command(void)
+ static void
+ usb_command_loop(void)
+ {
+-	screen_quiet = 1;
+ 	for (;;) {
+ 		char cmd[128];
+ 		int64_t n;
+@@ -5081,9 +5080,11 @@ efi_main(efi_handle image, efi_system_table *st)
+ 	wdt_arm();
+ 
+ 	int have_payload = parse_payload(&pi, 0);
+-	if (have_payload && pi.usb_mode && usb_start()) {
+-		flush_log();
+-		usb_command_loop();
++	if (have_payload && pi.usb_mode) {
++		screen_quiet = 0;
++		if (usb_start()) {
++			usb_command_loop();
++		}
+ 	}
+ 	if (have_payload && pi.usb_mode && USB == NULL) {
+ 		print("usb: no USB channel: the run goes on as a one-shot one, its images off the microSD\n");
+diff --git a/xnuloader/mtk_musb.c b/xnuloader/mtk_musb.c
+index 40ded8a..2f3884e 100644
+--- a/xnuloader/mtk_musb.c
++++ b/xnuloader/mtk_musb.c
+@@ -375,6 +375,10 @@ mu_setup(const uint8_t *s)
+ 	static uint8_t config_value;
+ 
+ 	mu_setups++;
++	if (mu_setups <= 16) {
++		print("usb: setup #%d t=%x r=%x v=%x l=%d\n", (uint64_t)mu_setups, (uint64_t)type,
++		    (uint64_t)request, (uint64_t)value, (uint64_t)length);
++	}
+ 	if ((type & 0x60) != 0) {                       /* not a standard request */
+ 		mu_ep0_stall();
+ 		return;
+@@ -415,10 +419,20 @@ mu_setup(const uint8_t *s)
+ 		}
+ 		break;
+ 	}
+-	case 5:                                         /* SET_ADDRESS: in FADDR after the status stage */
++	case 5:
+ 		mu_address = (uint8_t)(value & 0x7f);
+ 		mu_address_pending = 1;
+ 		mu_ep0_ack();
++		for (unsigned spin = 0; spin < 2000; spin++) {
++			uint16_t txs = mu_rw(M_INTRTX);
++			if (txs & 1) {
++				mu_ww(M_INTRTX, 1);
++				mu_wb(M_FADDR, mu_address);
++				mu_address_pending = 0;
++				break;
++			}
++			mu_udelay(2);
++		}
+ 		break;
+ 	case 9:                                         /* SET_CONFIGURATION */
+ 		config_value = (uint8_t)value;
+@@ -430,6 +444,7 @@ mu_setup(const uint8_t *s)
+ 			mu_hs = (mu_rb(M_POWER) & POWER_HSMODE) != 0;
+ 			print("usb: configured (%s speed, address %d, %d setup packets)\n", mu_hs ? "high" : "full",
+ 			    (uint64_t)mu_address, (uint64_t)mu_setups);
++			screen_quiet = 1;
+ 			mu_state(1);
+ 		} else if (value == 0 && mu_configured) {
+ 			mu_configured = 0;
+@@ -470,7 +485,8 @@ mu_ep0_poll(void)
+ 	mu_wb(M_INDEX, 0);
+ 	csr = mu_rw(M_CSR0);
+ 	if (csr & CSR0_SENTSTALL) {
+-		mu_ww(M_CSR0, csr & ~CSR0_SENTSTALL);
++		mu_ww(M_CSR0, 0);
++		csr = mu_rw(M_CSR0);
+ 	}
+ 	if (csr & CSR0_SETUPEND) {
+ 		mu_ww(M_CSR0, CSR0_SVDSETUPEND);
