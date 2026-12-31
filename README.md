@@ -1,89 +1,93 @@
-# HackiOS (iOS 16.5 / XNU 8796.121.2) — Redmi Note 13 Pro 4G (`emerald`)
+<p align="center">
+  <strong>English</strong> | <a href="README.ru.md">Русский</a>
+</p>
 
-Нативный порт **iOS 16.5** (ядро XNU `xnu-8796.121.2` + Mesa Panfrost OpenGL ES + UEFI `Mu-Silicium` + USB-загрузчик `xnuloader`) для **Xiaomi Redmi Note 13 Pro 4G (`emerald`)**, доведённый и проверенный на реальном устройстве без microSD-карты.
+# HackiOS (iOS 16.5 / XNU 8796.121.2) — Xiaomi Redmi Note 13 Pro 4G (`emerald`)
+
+Native **iOS 16.5** bring-up (Darwin/XNU `xnu-8796.121.2` + Mesa 25 Panfrost OpenGL ES + `Mu-Silicium` UEFI + `xnuloader` USB ramdisk boot) for the **Xiaomi Redmi Note 13 Pro 4G (`emerald`, MediaTek Helio G99-Ultra / MT6789)** — verified live on real hardware with **no microSD card required**.
 
 <p align="center">
   <img src="docs/homescreen.png" alt="iOS 16.5 running natively on Xiaomi Redmi Note 13 Pro 4G (emerald)" width="320" />
 </p>
 
-> **Важно (DMCA / Legal):** в этом репозитории **нет** проприетарных файлов Apple (IPSW, `system.apfs`, `root.apfs`) и фирменных бинарных прошивок Xiaomi (`/vendor/firmware`). Здесь хранятся только открытый патч (`patches/emerald-fixes.patch`), скрипты сборки/запуска по USB и инструкции, как собрать и запустить iOS 16.5 со своими файлами.
+> **Legal / DMCA Notice:** This repository contains **no** Apple proprietary images (`system.apfs`, IPSW, `root.apfs`) and **no** Xiaomi vendor firmware binaries (`/vendor/firmware`). It ships only the open-source patch (`patches/emerald-fixes.patch`), USB boot/helper scripts, and build/boot instructions for use with your own device and IPSW.
 
 ---
 
-## Под какое устройство это сделано
+## Target Hardware
 
-| Параметр | Значение |
+| Component | Hardware |
 |---|---|
-| **Смартфон** | Xiaomi Redmi Note 13 Pro 4G (`23117RA68G`, кодовое имя **`emerald`**) |
-| **Процессор (SoC)** | MediaTek Helio G99-Ultra (**MT6789**): 2× Cortex-A76 (2.2 ГГц) + 6× Cortex-A55 (2.0 ГГц) |
-| **Графика (GPU)** | ARM **Mali-G57 MC2** (разогнан до 1000 МГц, Mesa 25 Panfrost) |
-| **Беспроводной чип** | MediaTek CONNSYS **MT6631** (ревизия `1d_1`, Wi-Fi 5 + Bluetooth 5.3) |
-| **Тачскрин** | FocalTech (`SPI1`, `runtime ID 56 72`, `1080×2400` @ 16x subpixel) |
-| **Экран** | AMOLED `1088×2400` (stride 4352), `disp_ovl0_2l@14006000` (60.21 Гц) |
-| **Питание / батарея** | PMIC MT6366/MT6358 (`PWRAP @ 0x10026000`, 5000 мА·ч) |
-| **microSD-карта** | **Не требуется** — образ `system.apfs` загружается в ОЗУ по USB через `xnuloader` (`fastboot stage`) |
+| **Device** | Xiaomi Redmi Note 13 Pro 4G (`23117RA68G`, codename **`emerald`**) |
+| **SoC** | MediaTek Helio G99-Ultra (**MT6789**): 2× Cortex-A76 @ 2.2 GHz + 6× Cortex-A55 @ 2.0 GHz |
+| **GPU** | ARM **Mali-G57 MC2** (clocked to **1000 MHz**, Mesa 25 Panfrost) |
+| **Wireless (CONNSYS)** | MediaTek **MT6631** (`1d_1` revision — Wi-Fi 5 + Bluetooth 5.3) |
+| **Touchscreen** | FocalTech (`SPI1`, `runtime ID 56 72`, `1080×2400` @ 16× subpixel) |
+| **Display** | AMOLED `1088×2400` (stride 4352), `disp_ovl0_2l@14006000` (60.21 Hz) |
+| **PMIC / Battery** | MT6366 / MT6358 (`PWRAP @ 0x10026000`, 5000 mAh) |
+| **Storage / Boot** | **No microSD needed** — `system.apfs` is staged directly into phone RAM over USB via `xnuloader` (`fastboot stage`) |
 
 ---
 
-## Что работает и что пока нет
+## Hardware Status (Verified on Real `emerald`)
 
-| Компонент | Статус | Подробности |
+| Feature | Status | Notes |
 |---|---|---|
-| **Загрузка iOS 16.5 по USB** | Работает | `Mu-Silicium` UEFI + `xnuloader` (`mtk_musb`), горячий перезапуск ядра за ~3 сек |
-| **Графика (Mali-G57 MC2)** | Работает | `MFGPLL` поднят с 390 до **1000 МГц** (`mali_mhz=1000`), подключены GICv3 `JOB_IRQ (430)` и `MMU_IRQ (429)` |
-| **60 Гц и отсутствие разрывов** | Работает | Аппаратный VBLANK IRQ `OVL0 (320)` + двойная буферизация (`fb_flip=1`, `ca_vbl=1`) + ускоренный `drawRows` (6 потоков + L1 burst `memcpy`) |
-| **Wi-Fi + индикатор сигнала** | Работает | CONNSYS `XO_WCN` DCXO фикс, ожидание CONNSYS перед Mali, синхронизация `SBWiFiManager` в статус-баре |
-| **Bluetooth (MT6631 `1d_1` BT 5.3)** | Работает | `AppleKeyStore` (`aks_keys=1`), `aks_restore`, `keybagd`, инжект в `bluetoothd`, квирки HCI под BT 5.3 (`reason=108` и `reason=712`) |
-| **Тачскрин FocalTech** | Работает | `touchscreen=2`, повышенный приоритет потока, 4.33 МГц SPI (`touch_spi_hz=6000000`), фикс сброса `mspi_reset` |
-| **Батарея и зарядка** | Работает | `mtkbatt=1` — чтение процента и статуса зарядки через MT6366/MT6358 PWRAP |
-| **Кнопки питания / громкости** | Работает | PMIC `TOPSTATUS` + keypad polling |
-| **Встроенные динамики** | Не реализовано | В HackiOS аудиодрайвер написан только под Qualcomm ADSP; для MT6789 AFE + MT6358 драйвера ещё нет (можно пробовать Bluetooth-аудио) |
-| **Камера и мобильная связь** | Не реализовано | Нет драйвера ISP/сенсора камеры и модема MT6789 |
+| **USB Boot (`xnuloader`)** | Working | `Mu-Silicium` UEFI + `mtk_musb`, ~3 s warm kernel hot-reloads while `system.apfs` stays in RAM |
+| **Mali-G57 MC2 GPU** | Working | `MFGPLL` raised from 390 MHz to **1000 MHz** (`mali_mhz=1000`) + GICv3 `JOB_IRQ (430)` & `MMU_IRQ (429)` |
+| **60 Hz Tear-Free Display** | Working | Hardware `OVL0` VBLANK GICv3 IRQ (`320`, 60.21 Hz) + double-buffering (`fb_flip=1`, `ca_vbl=1`) + 6-thread L1-buffered `drawRows` |
+| **Wi-Fi + Signal Bars** | Working | CONNSYS `XO_WCN` DCXO fix, CONNSYS-before-Mali SPM ordering, live SpringBoard `SBWiFiManager` status bar sync |
+| **Bluetooth (MT6631 `1d_1` BT 5.3)** | Working | `AppleKeyStore` (`aks_keys=1`), `aks_restore`, `keybagd`, `bluetoothd` hooks, BT 5.3 HCI quirks (`reason=108` & `reason=712` fixed) |
+| **FocalTech Touchscreen** | Working | `touchscreen=2`, elevated kernel thread priority, 4.33 MHz SPI (`touch_spi_hz=6000000`), `mspi_reset` timing fix |
+| **Battery & Charging** | Working | `mtkbatt=1` — percentage and charging state via mutex-guarded MT6366/MT6358 PWRAP |
+| **Hardware Buttons** | Working | Power + Volume Up/Down via PMIC `TOPSTATUS` and keypad polling |
+| **Built-in Speakers** | Not yet | HackiOS audio driver currently targets Qualcomm ADSP; MT6789 AFE + MT6358 codec is not implemented yet |
+| **Camera & Cellular** | Not yet | No MT6789 camera ISP/sensor or modem driver |
 
 ---
 
-## Что именно исправлено в `patches/emerald-fixes.patch`
+## Key Fixes Included in `patches/emerald-fixes.patch`
 
-Патч сделан поверх коммита `a4421f2` из [`KeremBuilds84/hackios-xnu-kernel-emerald`](https://github.com/KeremBuilds84/hackios-xnu-kernel-emerald) с переносом и доработкой решений из [`iprjkt/tanzanite-xnu-kernel`](https://github.com/iprjkt/tanzanite-xnu-kernel) и [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel):
+Built on top of [`KeremBuilds84/hackios-xnu-kernel-emerald`](https://github.com/KeremBuilds84/hackios-xnu-kernel-emerald) (`a4421f2`), integrating and extending MT6789/MTK work from [`iprjkt/tanzanite-xnu-kernel`](https://github.com/iprjkt/tanzanite-xnu-kernel) and [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel):
 
 1. **Mali-G57 MC2 (`xnu/files/bsd/dev/hakios.mali.c`):**
-   - Разгон `MFGPLL` до `1000 МГц` (`mali_mhz=1000`, VGPU 850 мВ).
-   - Подключение аппаратных GICv3-прерываний `JOB_IRQ (430)` и `MMU_IRQ (429)` с race-free `assert_wait_deadline` в `wait_job()`.
-   - Увеличена очередь заданий `MALI_QUEUE` (64 → 512) и синхронизация старта с CONNSYS (`hakios_connsys_wait_settled`).
-2. **Дисплей 60 Гц без тирринга (`xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp`, `loader_return.c`):**
-   - Аппаратный VBLANK `disp_ovl0_2l@14006000` через GICv3 IRQ `320` (60.21 Гц, период 16608 мкс) + фазовая привязка `armVSync()` (`ca_vbl=1`).
-   - Двойная буферизация (`fb_flip=1`) в `mblock-14-framebuffer` (`0xfe0d0000`, 31 МБ) через `ml_io_map_unmappable(..., WCOMB)`, с обязательным сбросом `OVL_L0_ADDR` через `kvtophys(fBase)` при старте и `hakios_fb_quiesce()` при выходе в загрузчик.
-   - Ускоренный `drawRows()` (6 потоков `fb_threads=6` + L1-буфер строки + блочный `memcpy` в `WCOMB`).
-3. **Wi-Fi + CONNSYS (`hakios.connsys.c`, `hakios.apple80211.c`, `userland/src/inject_sb.c`):**
-   - Принудительное включение 26 МГц `XO_WCN` (`DCXO_CW00 0x788 |= 0x20`).
-   - Чистый power-cycle `connsys_power_off()` при горячем перезапуске ядра, когда `CONN_STA` уже активен.
-   - Поддержка прошивок ревизий `1d_1` и `1e_1` + автосинхронизация индикатора уровня сигнала Wi-Fi в SpringBoard (`SBWiFiManager`).
-4. **Bluetooth MT6631 `1d_1` BT 5.3 (`hakios.bt.c`, `MiniAppleKeyStore.cpp`, `aks_restore.c`, `inject.c`, `net_test.m`, `rc.launchd`, `build.sh`):**
-   - Полная поддержка Keybag (`aks_keys=1`), `/redwood/bin/aks_restore` и запуск `com.apple.mobile.keybagd`.
-   - Инжект `libhakios.dylib` в `bluetoothd`, установка `ComputerName` (`iPhone`) и `bt-hook 23`.
-   - Два HCI-квирка специально для MT6631 `1d_1` (BT 5.3):
-     - В `Read_Local_Supported_Commands`: `packet[7 + 18] |= 0x0c` (устраняет `reason=108: HCI initialization failed`).
-     - Маскирование Extended/Periodic LE Advertising в `Read_Local_Supported_Commands` (октеты 36–38) и `LE_Read_Local_Supported_Features` (`0x2003`, байт 1 биты 4–5), чтобы `bluetoothd` не переводил контроллер в Extended-Only режим через `0x204a` и не падал с `reason=712` (`Command Disallowed`) на `0x200b`.
-5. **Тачскрин и батарея (`hakios.goodix.c`, `hakios.battery.c`):**
-   - Драйвер батареи MT6366/MT6358 (`mtkbatt=1`) с мьютексом PWRAP.
-   - Оптимизация FocalTech SPI1 (`touch_spi_hz=6000000`, `poll_us=1000`, `down_looks=4 ms`, фикс `mspi_reset` с `dsb` + паузой и снятие `PAUSE_EN` на последнем пакете).
+   - Raises `MFGPLL` to **1000 MHz** (`mali_mhz=1000`, `VGPU` 850 mV).
+   - Attaches MT6789 GICv3 **`JOB_IRQ (430)`** and **`MMU_IRQ (429)`** with race-free `assert_wait_deadline` wakeups in `wait_job()`.
+   - Expands `MALI_QUEUE` (64 → 512) and waits for `hakios_connsys_wait_settled()` before touching SPM `MFG0..3`.
+2. **Tear-Free 60 Hz Display (`xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp`, `loader_return.c`):**
+   - Attaches hardware **`disp_ovl0_2l@14006000` VBLANK GICv3 IRQ (`320`)** (16608 µs period / 60.21 Hz) and phase-locks `armVSync()` (`ca_vbl=1`).
+   - Implements **OVL0 double-buffering (`fb_flip=1`)** inside `mblock-14-framebuffer` (`0xfe0d0000`, 31 MB) via `ml_io_map_unmappable(..., WCOMB)`, resetting `OVL_L0_ADDR` from `kvtophys(fBase)` on boot and restoring it in `hakios_fb_quiesce()` on loader return.
+   - Accelerates `drawRows()` with 6 worker threads (`fb_threads=6`) and an L1 stack row buffer flushed with burst `memcpy` into `WCOMB`.
+3. **Wi-Fi & CONNSYS (`hakios.connsys.c`, `hakios.apple80211.c`, `userland/src/inject_sb.c`):**
+   - Forces 26 MHz `XO_WCN` (`DCXO_CW00 0x788 |= 0x20`) to prevent MCU stalls on `cos_initialize_phase2`.
+   - Cleanly power-cycles CONNSYS via `connsys_power_off()` when already powered on warm hot-reloads.
+   - Supports `1d_1` and `1e_1` firmware revisions and syncs SpringBoard `SBWiFiManager` signal strength bars from `SCDynamicStore`.
+4. **Bluetooth on MT6631 `1d_1` BT 5.3 (`hakios.bt.c`, `MiniAppleKeyStore.cpp`, `aks_restore.c`, `inject.c`, `net_test.m`, `rc.launchd`, `build.sh`):**
+   - Enables full `AppleKeyStore` keybag support (`aks_keys=1`), `/redwood/bin/aks_restore`, and `com.apple.mobile.keybagd`.
+   - Injects `libhakios.dylib` into `bluetoothd`, sets `ComputerName` (`iPhone`), and installs `bt-hook 23`.
+   - Adds two HCI quirks specific to MT6631 `1d_1` (BT 5.3):
+     - Sets `packet[7 + 18] |= 0x0c` in `Read_Local_Supported_Commands` (fixes `reason=108: HCI initialization failed`).
+     - Masks Extended/Periodic LE Advertising bits in `Read_Local_Supported_Commands` (octets 36–38) and `LE_Read_Local_Supported_Features` (`0x2003`, byte 1 bits 4–5) so `bluetoothd` does not lock the controller into Extended-Only mode via `0x204a` and abort on legacy `0x200b` (`reason=712: Command Disallowed`).
+5. **Battery & Touch (`hakios.battery.c`, `hakios.goodix.c`):**
+   - Adds mutex-protected MT6366/MT6358 battery/charging driver (`mtkbatt=1`).
+   - Tunes FocalTech SPI1 (`touch_spi_hz=6000000`, `poll_us=1000`, `down_looks=4 ms`, `mspi_reset` DSB+delay, clean `PAUSE_EN` clearing on final chunk).
 
 ---
 
-## Как собрать проект (Linux / Ubuntu 24.04)
+## Building from Source (Ubuntu 24.04)
 
-1. Клонируйте базовый репозиторий на коммит `a4421f2`:
+1. Clone the upstream repository at commit `a4421f2`:
    ```bash
    git clone https://github.com/KeremBuilds84/hackios-xnu-kernel-emerald.git emerald
    cd emerald
    git checkout a4421f2
    ```
-2. Примените наш патч:
+2. Apply the patch:
    ```bash
    git apply /path/to/patches/emerald-fixes.patch
    ```
-3. Соберите XNU, `userland` (`root.apfs`), `system.apfs` (из официального IPSW iOS 16.5 для iPhone X `iPhone10,3`), `Mu-Silicium` UEFI и `xnuloader` (`emerald-usb.img`) по стандартной инструкции репозитория HackiOS.
-4. Скопируйте собранные файлы в папку `images/` рядом со скриптами:
+3. Build XNU (`mach.development.bcm2837`), `userland` (`root.apfs`), `system.apfs` (from an official iOS 16.5 `iPhone10,3` IPSW), `Mu-Silicium` UEFI, and `xnuloader` (`emerald-usb.img`) following the upstream HackiOS build docs.
+4. Place the resulting artifacts into `images/`:
    - `images/emerald-usb.img`
    - `images/mach.development.bcm2837`
    - `images/root.apfs`
@@ -91,59 +95,58 @@
 
 ---
 
-## Как запускать на телефоне (Windows, без microSD)
+## Booting on `emerald` (Windows, No microSD)
 
-### Требования
-- **Разблокированный загрузчик** (Unlocked Bootloader) на Redmi Note 13 Pro 4G (`emerald`).
-- Установленные `adb`, `fastboot` (Android Platform Tools) и **Python 3.10+**.
-- **Обязательно:** сохраните резервную копию вашего стокового `boot.img` (активный слот, обычно `boot_b`) в `backup/stock-boot.img`!
+### Prerequisites
+- **Unlocked bootloader** on Redmi Note 13 Pro 4G (`emerald`).
+- `adb`, `fastboot` (Android Platform Tools), and **Python 3.10+**.
+- **Back up your stock `boot.img`** (active slot, typically `boot_b`) to `backup/stock-boot.img` before flashing anything.
 
-### Шаг 1 — Вытащить прошивки Wi-Fi и Bluetooth со своего телефона (один раз)
-Подключите телефон, загруженный в **Android** (с включённой отладкой по USB и root для доступа к `/vendor/firmware`), и запустите:
+### Step 1 — Pull Your Device's Wi-Fi / Bluetooth Firmware (Once)
+With the phone booted into **Android** (USB debugging enabled + root access to `/vendor/firmware`):
 ```bat
 1_pull_wifi_fw.bat
 ```
-Скрипт вытянет фирменные бинарники MT6631 (`soc2_2_ram_mcu/bt/wifi_1d_1_hdr.bin`, `WIFI_RAM_CODE_soc2_2_1d_1.bin` и др.) прямо с вашего телефона и пересоберёт `images/root.apfs`.
+This pulls your MT6631 `1d_1` (or `1e_1`) firmware binaries from `/vendor/firmware` and rebuilds `images/root.apfs`.
 
-### Шаг 2 — Запустить iOS 16.5 по USB
-Подключите телефон (в Android или сразу в режиме Fastboot) и запустите:
+### Step 2 — Boot iOS 16.5 Over USB
+With the phone connected in Android or Fastboot:
 ```bat
 2_boot_ios_usb.bat
 ```
-Скрипт прошьёт `images/emerald-usb.img` в `boot`, перезагрузит телефон в `xnuloader`, загрузит `system.apfs` в ОЗУ по USB (~90–120 сек) и запустит iOS 16.5.
+This flashes `images/emerald-usb.img` to `boot`, reboots into `xnuloader`, stages `system.apfs` into RAM (~90–120 s), and launches iOS 16.5.
 
-При повторных запусках, пока телефон остаётся в `xnuloader` (`system.apfs` уже в ОЗУ), загрузка занимает **~3 секунды**:
+For subsequent kernel/root hot-reloads while `system.apfs` remains resident in RAM (**~3 s boot**):
 ```bat
 2_boot_ios_usb.bat --skip-ramdisk
 ```
 
-### Шаг 3 — Снять живой лог и скриншот по USB
-Пока iOS работает:
+### Step 3 — Grab Live Logs & Screenshots Over USB
 ```bat
 3_log_and_screenshot.bat
 ```
-Лог и PNG-скриншот сохранятся в папку `logs/`.
+Saves both the live kernel/userland log and a full-resolution PNG screenshot into `logs/`.
 
-### Шаг 4 — Вернуться обратно на Android
-Переведите телефон в режим **Fastboot** (`Power + Volume Down`) и запустите:
+### Step 4 — Return to Stock Android
+Boot into **Fastboot** (`Power + Volume Down`) and run:
 ```bat
 4_restore_android.bat
 ```
-Скрипт прошьёт `backup/stock-boot.img` обратно в раздел `boot` и перезагрузит смартфон в Android.
+Flashes `backup/stock-boot.img` back to `boot` and reboots into Android.
 
 ---
 
-## Полезные параметры запуска (`--extra-args`)
+## Useful Boot Flags (`--extra-args`)
 
-- `2_boot_ios_usb.bat --safe --verbose` — запуск без ускорения Mali GPU и с текстовой консолью.
-- `2_boot_ios_usb.bat --skip-ramdisk --extra-args "fb_flip=0"` — отключить двойную буферизацию OVL0.
-- `2_boot_ios_usb.bat --skip-ramdisk --extra-args "touch_lat=1"` — включить микросекундное профилирование задержки тача и кадров (`tl:` в логе).
-- Удержание **5 пальцев на экране 1.5 секунды** — аварийный возврат из iOS в `xnuloader`.
+- `2_boot_ios_usb.bat --safe --verbose` — disable Mali GPU acceleration and show verbose console output.
+- `2_boot_ios_usb.bat --skip-ramdisk --extra-args "fb_flip=0"` — disable OVL0 double-buffering.
+- `2_boot_ios_usb.bat --skip-ramdisk --extra-args "touch_lat=1"` — enable microsecond touch-to-display latency tracing (`tl:` lines).
+- **Hold 5 fingers on the screen for 1.5 s** — emergency return from iOS back to `xnuloader`.
 
 ---
 
-## Благодарности и лицензии
+## Credits & Licenses
 
-- Базовый порт и загрузчик: [`KeremBuilds84/hackios-xnu-kernel-emerald`](https://github.com/KeremBuilds84/hackios-xnu-kernel-emerald)
-- Доработки для MediaTek MT6789 / MTK: [`iprjkt/tanzanite-xnu-kernel`](https://github.com/iprjkt/tanzanite-xnu-kernel), [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel)
-- Ядро Darwin/XNU распространяется под лицензией Apple Public Source License (APSL); подробности в `LICENSE` и `NOTICE`.
+- Base `emerald` port & loader: [`KeremBuilds84/hackios-xnu-kernel-emerald`](https://github.com/KeremBuilds84/hackios-xnu-kernel-emerald)
+- MT6789 / MTK references: [`iprjkt/tanzanite-xnu-kernel`](https://github.com/iprjkt/tanzanite-xnu-kernel), [`oosexgang/hakios-xnu-kernel`](https://github.com/oosexgang/hakios-xnu-kernel)
+- Darwin/XNU kernel sources are covered by the Apple Public Source License (APSL); see `LICENSE` and `NOTICE`.
