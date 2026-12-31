@@ -25,6 +25,7 @@ Native **iOS 16.5** bring-up (Darwin/XNU `xnu-8796.121.2` + Mesa 25 Panfrost Ope
 | **Touchscreen** | FocalTech (`SPI1`, `runtime ID 56 72`, `1080×2400` @ 16× subpixel) |
 | **Display** | AMOLED `1088×2400` (stride 4352), `disp_ovl0_2l@14006000` (60.21 Hz) |
 | **PMIC / Battery** | MT6366 / MT6358 (`PWRAP @ 0x10026000`, 5000 mAh) |
+| **Audio** | MT6789 AFE (`0x11210000`) + MT6366 PMIC DAC + Dual **FourSemi FS1815** stereo Class-K SmartPAs (`i2c5 @ 0x34, 0x35`, `GPIO 153/67`) |
 | **Storage / Boot** | **No microSD needed** — `system.apfs` is staged directly into phone RAM over USB via `xnuloader` (`fastboot stage`) |
 
 ---
@@ -41,7 +42,7 @@ Native **iOS 16.5** bring-up (Darwin/XNU `xnu-8796.121.2` + Mesa 25 Panfrost Ope
 | **FocalTech Touchscreen** | Working | `touchscreen=2`, elevated kernel thread priority, 4.33 MHz SPI (`touch_spi_hz=6000000`), `mspi_reset` timing fix |
 | **Battery & Charging** | Working | `mtkbatt=1` — percentage and charging state via mutex-guarded MT6366/MT6358 PWRAP |
 | **Hardware Buttons** | Working | Power + Volume Up/Down via PMIC `TOPSTATUS` and keypad polling |
-| **Built-in Speakers** | Not yet | HackiOS audio driver currently targets Qualcomm ADSP; MT6789 AFE + MT6358 codec is not implemented yet |
+| **Built-in Stereo Speakers** | Working | `mtkaudio=1` — MT6789 AFE SRAM DMA (48 kHz) → MT6366 DAC L/R → dual FourSemi **FS1815** (`0x34` + `0x35`), system volume & mute |
 | **Camera & Cellular** | Not yet | No MT6789 camera ISP/sensor or modem driver |
 
 ---
@@ -71,6 +72,14 @@ Built on top of [`KeremBuilds84/hackios-xnu-kernel-emerald`](https://github.com/
 5. **Battery & Touch (`hakios.battery.c`, `hakios.goodix.c`):**
    - Adds mutex-protected MT6366/MT6358 battery/charging driver (`mtkbatt=1`).
    - Tunes FocalTech SPI1 (`touch_spi_hz=6000000`, `poll_us=1000`, `down_looks=4 ms`, `mspi_reset` DSB+delay, clean `PAUSE_EN` clearing on final chunk).
+6. **Native Stereo Speaker Audio (`xnu/files/bsd/dev/hakios.audio.c`, `loader_return.c`):**
+   - Full MediaTek **MT6789 AFE ADDA** playback path (`mtkaudio=1`): powers SPM AUDIO domain, configures Audio SRAM (`0x11212000`) 16 KB 48 kHz stereo DL1 ring buffer via `AFE_AGENT_ON (0x1b00)`, routes `DL1 (I05/I06)` → `ADDA DL (AFE_CONN3/4)` + MTKAIF MOSI pins (`GPIO 169–172`).
+   - Brings up **MT6366 (`mt6358codec`) PMIC DAC** (both `DAC L` → Handset/RCV and `DAC R` → Lineout) over the mutex-guarded `PWRAP` interface.
+   - Drives both **FourSemi FS1815** Class-K stereo speaker amplifiers on `i2c5 (0x11017000)` at `0x34` & `0x35` (`DEVID = 0x12`, `GPIO 153/67` power-on pulse, full music preset + `SYSCTRL = 0x008f`).
+   - Registers `/dev/hakios-audio` sink with hardware-cursor-tracked 30 ms ring feeder (pure digital silence when idle, software volume attenuation & mute) and lock-free `hakios_mtkaudio_quiesce()` on loader return.
+7. **Stability & Endless Runtime (`loader_return.c`, `scripts/boot_ios_usb.py`):**
+   - Reduces XNU heartbeat interval from `10 s` to **`2 s`** (`HV_WDT_PET_SECONDS = 2`, `MEMORY_REPORT_BEATS = 30`), preventing false `OTHER_CPU_HUNG` timeouts against `xnuloader`'s 12-second `silence_seconds` threshold that caused freezes after ~3 minutes.
+   - Disables the 1-hour auto-exit timer by default (`--secs 0` → `loader_return_after=0`) and fixes UTF-8/Cyrillic path decoding in `boot_ios_usb.py`.
 
 ---
 

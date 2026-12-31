@@ -15,12 +15,12 @@ BACKUP = BASE / "backup"
 DEFAULT_ARGS = (
     "cpus=7 bootcpu=7 touchscreen=2 touch_spi_hz=6000000 "
     "mtk_cpufreq=1 mtk_cpu_max=1 connsys=11 connsys_coclock=1 "
-    "connsys_bt=1 aks_keys=1 mali=9 mali_mhz=1000 fb_queue=1 fb_flip=1 ca_vbl=1 mtkbatt=1"
+    "connsys_bt=1 aks_keys=1 mali=9 mali_mhz=1000 fb_queue=1 fb_flip=1 ca_vbl=1 mtkbatt=1 mtkaudio=1"
 )
 
 
 def run(cmd, timeout=30):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def fb(args, timeout=30):
@@ -154,7 +154,7 @@ def fetch_log(dst_path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--secs", type=int, default=3600)
+    parser.add_argument("--secs", type=int, default=0)
     parser.add_argument("--skip-ramdisk", action="store_true")
     parser.add_argument("--skip-flash", action="store_true")
     parser.add_argument("--safe", action="store_true")

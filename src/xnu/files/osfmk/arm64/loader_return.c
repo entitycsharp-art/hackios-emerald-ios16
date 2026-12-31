@@ -50,6 +50,7 @@ extern void hakios_adreno_minute(void);
 extern void hakios_wifi_stop(void);
 extern void hakios_wifi_quiesce(void);
 extern void hakios_fb_quiesce(void);
+extern void hakios_mtkaudio_quiesce(void);
 extern void hakios_adsp_stop(void);
 extern void hakios_adsp_quiesce(void);
 extern void hakios_mpss_stop(void);
@@ -375,6 +376,7 @@ loader_return(void)
 	hakios_ufs_quiesce();          /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
 	hakios_adreno_quiesce();       /* the GPU block, if it was started, has tables in memory that is about to be reused */
 	hakios_fb_quiesce();
+	hakios_mtkaudio_quiesce();
 	hakios_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
 	hakios_adsp_quiesce();         /* nor the audio DSP */
 	hakios_mpss_quiesce();         /* nor the modem */
@@ -514,12 +516,12 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, loader_stop_poll_init);
  * it from a timer so that a healthy kernel can run for as long as it likes.
  */
 #define VIRT_WDT_PET            0x86000007u
-#define HV_WDT_PET_SECONDS      10
+#define HV_WDT_PET_SECONDS      2
 
 static thread_call_t hv_wdt_call;
 static uint32_t hv_wdt_enabled;
 
-#define MEMORY_REPORT_BEATS     6               /* a line about memory every so many heartbeats */
+#define MEMORY_REPORT_BEATS     30               /* a line about memory every so many heartbeats */
 
 extern unsigned int memorystatus_available_pages, memorystatus_available_pages_critical,
     memorystatus_available_pages_critical_base;
